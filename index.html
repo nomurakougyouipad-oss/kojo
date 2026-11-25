@@ -356,6 +356,11 @@ details.more-f .two{margin-top:10px}
 .drwrow.old .drwrev{color:var(--sub)}
 .drwbar{height:12px; border-radius:6px; background:var(--gray-bg); overflow:hidden}
 .drwbar > div{height:100%; width:0; background:var(--blue); transition:width .2s}
+/* 製作指示の窓：図面（PDF）の行（2026-11-25） */
+.fpdf{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.fpdfname{font-weight:700; margin-right:auto; overflow-wrap:anywhere}
+.fpdfname.none{font-weight:400; color:var(--sub)}
+#fPdfBar{margin-top:6px}
 
 /* ===== 写真（第1段階） ===== */
 .phs{display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; align-items:center}
@@ -465,6 +470,21 @@ body.display{font-size:clamp(20px, min(2.6vw, 3.1vh), 64px)}
 #display.viewonly .ansband{animation:qBand 1.6s ease-in-out infinite}
 #display.viewonly .card.late{animation:lateCard 1.6s ease-in-out infinite}
 @media (prefers-reduced-motion: reduce){ #display.viewonly .ansband, #display.viewonly .card.late{animation:none} }
+
+/* 事務所：お客さん（注番の頭2文字）のカード（2026-11-25。台帳と同じ分け方） */
+.custs{display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:8px; margin:0 0 12px}
+.cust{display:flex; flex-direction:column; align-items:flex-start; gap:4px; text-align:left; padding:8px 12px; border:2px solid var(--line); border-top:4px solid #c27c1a;
+  border-radius:10px; background:var(--card); color:var(--ink); cursor:pointer; font:inherit; min-width:0}
+.cust:hover{border-color:#c27c1a}
+.cust.on{border-color:var(--blue); border-top-color:var(--blue); background:color-mix(in srgb, var(--blue) 8%, var(--card)); box-shadow:0 0 0 2px var(--blue) inset}
+.cust .cname{font-weight:800; font-size:16px; line-height:1.3; overflow-wrap:anywhere}
+.cust .cname small{font-weight:600; font-size:12px; color:var(--sub); margin-left:6px}
+.cust .cnums{display:flex; gap:12px; font-size:14px; color:var(--sub)}
+.cust .cnums b{font-size:18px; color:var(--ink)}
+.cust .clate, .cust .clate b{color:var(--red)}
+#custText{width:100%; font-family:inherit; font-size:15px; line-height:1.6; padding:8px 10px; border:2px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink)}
+#custSum .bad{color:var(--red)}
+#custSum .ex{margin-left:8px; color:var(--sub)}
 </style>
 </head>
 <body>
@@ -569,6 +589,7 @@ body.display{font-size:clamp(20px, min(2.6vw, 3.1vh), 64px)}
     <div class="toolbar">
       <button class="btn primary" id="newBtn">＋ 新しい製作指示</button>
       <label class="person">人で絞る <select id="personSel"><option value="">すべての人</option></select></label>
+      <button class="btn" id="custBtn" hidden>お客さんの名前</button>
       <div class="tabs" id="tabs">
         <button data-f="open" class="on">未完了</button>
         <button data-f="done">完了</button>
@@ -576,6 +597,7 @@ body.display{font-size:clamp(20px, min(2.6vw, 3.1vh), 64px)}
         <button data-f="all">すべて</button>
       </div>
     </div>
+    <div class="custs" id="custs" hidden></div>
     <div class="personnote" id="personNote" hidden></div>
     <div id="list"></div>
   </div>
@@ -624,6 +646,18 @@ body.display{font-size:clamp(20px, min(2.6vw, 3.1vh), 64px)}
         <label>製作指示<span class="opt">（工場の画面に出る文）</span></label>
         <textarea id="fInst" maxlength="5000" placeholder="何を作るか・特に大事な注意・完成前に確認すること"></textarea>
         <div class="hint" id="fInstHint"></div>
+      </div>
+      <div class="fld" id="fPdfBox">
+        <label>図面（PDF）<span class="opt">任意</span></label>
+        <div class="fpdf">
+          <span class="fpdfname none" id="fPdfName">まだ選んでいません</span>
+          <button type="button" class="btn" id="fPdfPick">PDFを選ぶ</button>
+          <button type="button" class="btn" id="fPdfClear" hidden>外す</button>
+          <button type="button" class="btn" id="fPdfOpen" hidden>図面の窓を開く</button>
+          <input type="file" id="fPdfFile" accept="application/pdf,.pdf" hidden>
+        </div>
+        <div class="hint" id="fPdfHint"></div>
+        <div class="drwbar" id="fPdfBar" hidden><div id="fPdfBarIn"></div></div>
       </div>
       <details class="more-f" id="fMore">
         <summary>くわしく（図面・現場納品日）</summary>
@@ -790,6 +824,19 @@ body.display{font-size:clamp(20px, min(2.6vw, 3.1vh), 64px)}
     <div><div class="qlabel">これまでの図面</div><div id="drwHist"></div></div>
   </div>
   <div class="dlg-f qfoot"><div class="qmsg" id="drwMsg" role="status" aria-live="polite"></div></div>
+</dialog>
+
+<!-- 事務所：お客さんの名前（注番の頭2文字 → 会社の名前。2026-11-25） -->
+<dialog id="custDlg">
+  <div class="dlg-h"><h2>お客さんの名前（注番の頭2文字）</h2><button class="btn x" id="custClose">閉じる</button></div>
+  <div class="dlg-b">
+    <p class="hint">1行に1つ、「AB 見本ポンプ保全」のように、記号と名前を入れます。工事番号一覧表の「会社名」と「記号」の2列をコピーして、そのまま貼ることもできます。<br>
+      7けたの注番（MM26000 など）は「固定の注番」になります。名前の最初の5文字が同じ会社は、1枚のカードにまとまります。</p>
+    <textarea id="custText" rows="14" spellcheck="false" placeholder="AB 見本ポンプ保全&#10;AC 見本ポンプ施設&#10;MM26000 松前工場"></textarea>
+    <div class="hint" id="custSum"></div>
+    <div class="err" id="custErr"></div>
+  </div>
+  <div class="dlg-f"><span class="hint" id="custWhen"></span><div class="right"><button class="btn" id="custCancel">やめる</button><button class="btn primary" id="custSave">保存</button></div></div>
 </dialog>
 
 <dialog id="namesDlg">
@@ -1326,7 +1373,8 @@ function initDisplay(){
    ルール側で、役割・変えてよい項目・今の状態・履歴の有無を確かめる。
    ===================================================================== */
 function initOffice(){
-  let filter="open", editing=null, DATA=Live.data, fromReq=null, person="";   // person：人で絞る（段階2-④）   // fromReq：スマホの製作依頼から登録する時の依頼（v2.1）
+  let filter="open", editing=null, DATA=Live.data, fromReq=null, person="", cust="";   // cust：お客さんのカードで絞る（2026-11-25。"" はすべて）
+    // person：人で絞る（段階2-④）   // fromReq：スマホの製作依頼から登録する時の依頼（v2.1）
   const $=id=>document.getElementById(id);
   const R=ME.roles, isAdmin=!!R.admin, isOffice=isAdmin||!!R.office, isApprover=isAdmin||!!R.approver;
 
@@ -1387,9 +1435,33 @@ function initOffice(){
   }
   const pass = it => filter==="all" ? true : filter==="canceled" ? !!it.canceled
                    : filter==="done" ? (!!it.done && !it.canceled) : (!it.done && !it.canceled);
+  /* お客さんのカード：いまのタブ・人で絞った品を、お客さんごとに数える（まとめ方は品ぜんぶで決める） */
+  function renderCusts(base, plan){
+    const box = $("custs");
+    if(!plan){ box.hidden = true; box.innerHTML = ""; return; }
+    const T0 = startOfDay(new Date()), cnt = {};
+    let all = 0, allLate = 0;
+    base.forEach(x=>{ const key = plan.keyOf(x.j.no), c = cnt[key] = cnt[key] || { n:0, late:0 };
+      x.items.forEach(it=>{ c.n++; all++; if(!it.done && !it.wait && !it.canceled && diffDays(parseYmd(it.due), T0) < 0){ c.late++; allLate++; } }); });
+    const keys = Object.keys(cnt).filter(k=>cnt[k].n > 0);
+    if(cust && !keys.includes(cust) && plan.info[cust]){ keys.push(cust); cnt[cust] = { n:0, late:0 }; }
+    if(keys.length <= 1 && !cust){ box.hidden = true; box.innerHTML = ""; return; }
+    keys.sort((a,b)=>cnt[b].n - cnt[a].n || plan.info[a].label.localeCompare(plan.info[b].label, "ja"));
+    const showLate = filter === "open" || filter === "all";
+    const card = (key, label, tag, c)=>`<button class="cust${cust===key?" on":""}" data-cust="${esc(key)}">
+        <span class="cname">${esc(label)}${tag ? `<small>${esc(tag)}</small>` : ""}</span>
+        <span class="cnums"><span>品 <b>${c.n}</b></span>${showLate && c.late ? `<span class="clate">遅れ <b>${c.late}</b></span>` : ""}</span></button>`;
+    box.innerHTML = card("", "すべて", "", { n:all, late:allLate })
+      + keys.map(k=>{ const f = plan.info[k]; return card(k, f.label, f.sub ? f.sub + "つの区分" : f.codes.join("・"), cnt[k]); }).join("");
+    box.hidden = false;
+  }
   function render(){
-    const jobs=Object.entries(DATA.jobs).map(([k,j])=>({k,j,items:Object.values(j.items).filter(it=>pass(it) && PEOPLE.match(person, j, it)).sort((a,b)=>a.br.localeCompare(b.br))}))
+    const base=Object.entries(DATA.jobs).map(([k,j])=>({k,j,items:Object.values(j.items).filter(it=>pass(it) && PEOPLE.match(person, j, it)).sort((a,b)=>a.br.localeCompare(b.br))}))
       .filter(x=>x.items.length);
+    const plan = CUST.ready() ? CUST.plan(DATA.jobs) : null;
+    if(!plan) cust = "";
+    renderCusts(base, plan);
+    const jobs = cust ? base.filter(x=>plan.keyOf(x.j.no) === cust) : base;
     const key=x=>Math.min(...x.items.map(i=>(i.done||i.canceled)?9e15:parseYmd(i.due).getTime()));
     jobs.sort((a,b)=>key(a)-key(b) || a.j.no.localeCompare(b.j.no));
     const empty = {open:"未完了の製作指示はありません", done:"完了した製作指示はまだありません", canceled:"取り消した製作指示はありません", all:"製作指示はまだありません"}[filter];
@@ -1409,7 +1481,7 @@ function initOffice(){
           <div class="rchips">${it.req ? `<span class="chip reqchip">依頼 ${esc(it.req.name)}</span>` : ""}${drwRowChip(x.k, it)}${qRowChip(x.k, it.br)}${stateChip(it)}</div>${PHOTO.square(x.k, it.br, it)}
         </div>`; }).join("")}
       </div>`).join("")
-      : `<div class="nothing">${person ? "この人の品はありません（「人で絞る」を「すべての人」にすると全部出ます）" : empty+(filter==="open"&&isOffice?"。「＋ 新しい製作指示」から登録してください":"")}</div>`;
+      : `<div class="nothing">${cust ? "このお客さんの品はありません（お客さんのカードの「すべて」を押すと全部出ます）" : person ? "この人の品はありません（「人で絞る」を「すべての人」にすると全部出ます）" : empty+(filter==="open"&&isOffice?"。「＋ 新しい製作指示」から登録してください":"")}</div>`;
     $("noList").innerHTML = Object.values(DATA.jobs).map(j=>`<option value="${esc(j.no)}">${esc(j.title)}</option>`).join("");
   }
   function renderConn(){
@@ -1483,6 +1555,9 @@ function initOffice(){
   });
   function nextBr(j){ const n=Object.values(j.items).reduce((m,i)=>Math.max(m, parseInt(i.br,10)||0), 0)+1; return String(n).padStart(2,"0"); }
   const FIELDS = ["fWhat","fQty","fDue","fUrgent","fInst","fDrw","fRev","fPlace","fDeliver"];
+  /* 図面（PDF）：新しい品は窓で選んでおくと「登録する」で第1版として付ける（2026-11-25）。pdfBusy：送っている間は窓を閉じない */
+  let newPdf = null, pdfBusy = false;
+  const PDF_HINT_NEW = "PDFだけ・30MBまで（JWWの図面はPDFに保存してから）。「登録する」を押すと、品と一緒に第1版として付きます";
   const cur = ()=> editing ? (DATA.jobs[editing.jobKey]||{items:{}}).items[editing.itemId] : null;
 
   function openForm(target, presetNo, req){
@@ -1507,6 +1582,16 @@ function initOffice(){
     /* 品の写真：最近30日をすぎた写真も、ここからいつでも見られる（2026-10-30） */
     $("fPhotos").hidden = !isEdit;
     $("fPhotos").onclick = isEdit ? ()=>PHOTO.openItemPhotos(target.jobKey, target.itemId, it.what, { tab: it.done || it.wait ? "done" : "progress" }) : null;
+    /* 図面（PDF）：新しい品はここで選ぶ。登録ずみの品は「図面の窓」から（見る・新しい版を付ける・前の版） */
+    newPdf = null; $("fPdfFile").value = ""; $("fPdfBar").hidden = true;
+    const dp = it && it.drawingPdf;
+    $("fPdfBox").hidden = isEdit ? !(dp || editable) : !editable;
+    $("fPdfPick").hidden = isEdit; $("fPdfPick").textContent = "PDFを選ぶ"; $("fPdfClear").hidden = true;
+    $("fPdfOpen").hidden = !isEdit;
+    $("fPdfName").textContent = isEdit ? (dp ? "第" + dp.rev + "版　" + dp.name : "まだ付いていません") : "まだ選んでいません";
+    $("fPdfName").classList.toggle("none", !dp);
+    $("fPdfHint").textContent = !isEdit ? PDF_HINT_NEW
+      : !editable ? "" : dp ? "図面を見る・新しい版を付けるのは「図面の窓を開く」から" : "図面を付けるのは「図面の窓を開く」から";
     if(isEdit){ renderState(it); loadHist(target); }
     /* v2.1 製作依頼から：依頼の中身を入れておく（事務所が確かめて、指示・期限・図面を足す） */
     if(fromReq){
@@ -1528,8 +1613,26 @@ function initOffice(){
     $("dlg").showModal();
     if(editable) (isEdit||presetNo ? $("fWhat") : $("fNo")).focus();
   }
-  function closeForm(){ $("dlg").close(); editing=null; fromReq=null; $("fReqNote").hidden=true; }
+  function closeForm(){ if(pdfBusy) return; $("dlg").close(); editing=null; fromReq=null; newPdf=null; $("fReqNote").hidden=true; }
   $("dlgClose").onclick=closeForm; $("cancelBtn").onclick=closeForm;
+  $("dlg").addEventListener("cancel", e=>{ if(pdfBusy) e.preventDefault(); });   // 図面を送っている間は Esc でも閉じない
+  /* 図面（PDF）を選ぶ・外す・図面の窓を開く */
+  $("fPdfPick").onclick = ()=>{ if(!pdfBusy) $("fPdfFile").click(); };
+  $("fPdfFile").onchange = async ()=>{
+    const f = $("fPdfFile").files[0]; $("fPdfFile").value = "";
+    if(!f || pdfBusy) return;
+    const bad = await DRW.checkFile(f);
+    if(bad){ $("fErr").textContent = bad; $("fErr").scrollIntoView({block:"center"}); return; }
+    newPdf = f; $("fErr").textContent = "";
+    $("fPdfName").textContent = f.name + "（" + (f.size < 1048576 ? Math.max(1, Math.round(f.size/1024)) + "KB" : (f.size/1048576).toFixed(1) + "MB") + "）"; $("fPdfName").classList.remove("none");
+    $("fPdfPick").textContent = "選びなおす"; $("fPdfClear").hidden = false;
+  };
+  $("fPdfClear").onclick = ()=>{
+    if(pdfBusy) return;
+    newPdf = null; $("fPdfName").textContent = "まだ選んでいません"; $("fPdfName").classList.add("none");
+    $("fPdfPick").textContent = "PDFを選ぶ"; $("fPdfClear").hidden = true;
+  };
+  $("fPdfOpen").onclick = ()=>{ if(editing && window.openItemDrawings) window.openItemDrawings(editing.jobKey, editing.itemId); };
 
   /* 完了・再開など大事な操作は「2回押し」（押しまちがい防止。権限はルールで守る） */
   function arm(btn,label){ btn.dataset.label=btn.dataset.label||btn.textContent; btn.textContent=label; btn.classList.add("armed"); clearTimeout(btn._t); btn._t=setTimeout(()=>disarm(btn),4000); }
@@ -1662,6 +1765,26 @@ function initOffice(){
           if(rRef) tx.update(rRef, {state:"accepted", closedAt:FV.serverTimestamp(), closedBy:ME.uid, closedName:ME.rname, item:{jobKey:k, br}});
           return br;
         });
+        /* 図面（PDF）を選んであれば、続けて第1版として付ける。図面だけ失敗しても、品の登録はそのまま（二重に登録しないよう「登録する」は消す） */
+        if(newPdf){
+          const f = newPdf, st = t=>{ $("fPdfHint").textContent = t; };
+          pdfBusy = true; $("cancelBtn").disabled = true; $("dlgClose").disabled = true; $("fPdfPick").hidden = true; $("fPdfClear").hidden = true;
+          $("fPdfBar").hidden = false; $("fPdfBarIn").style.width = "0%"; st("品を登録しました。図面を送っています… 0%"); $("fPdfBox").scrollIntoView({block:"center"});
+          try{
+            await window.attachFirstDrawing(k, br, f, pr=>{ const n = Math.round(pr*100); $("fPdfBarIn").style.width = n + "%"; st("品を登録しました。図面を送っています… " + n + "%"); });
+            pdfBusy = false; $("cancelBtn").disabled = false; $("dlgClose").disabled = false;
+            toast(no+"-"+br+" を登録しました（図面 第1版も付けました）"+(rq ? "（製作依頼を受けました）" : "")); closeForm();
+          }catch(x){
+            pdfBusy = false; $("cancelBtn").disabled = false; $("dlgClose").disabled = false; $("fPdfBar").hidden = true;
+            const why = x && x.step === "record" ? "図面のファイルは送れましたが、記録できませんでした（" + ((x.e && x.e.code) || x.e) + "）"
+              : "図面を送れませんでした（" + DRW.errText(x && x.e).replace("図面を読み込めません。", "") + "）";
+            $("fErr").textContent = no + "-" + br + " は登録しました。" + why + "。この窓を閉じて、一覧の「図面なし」から付け直してください";
+            st(""); $("saveBtn").hidden = true; $("cancelBtn").textContent = "閉じる"; $("fErr").scrollIntoView({block:"center"});
+            FIELDS.forEach(id=>$(id).disabled=true); $("fKind").querySelectorAll("button").forEach(b=>b.disabled=true);
+            $("fNo").disabled = true; $("fTitle").disabled = true;
+          }
+          return;
+        }
         toast(no+"-"+br+" を登録しました"+(rq ? "（製作依頼を受けました）" : "")); closeForm();
       }catch(e){ $("fErr").textContent = e.code==="no-branch" ? "空いている枝番が見つかりませんでした"
         : e.code==="req-closed" ? "この製作依頼は、もうほかの人が受けたか、差し戻し・取り下げになっています。依頼の一覧を確かめてください" : errText(e); }
@@ -1716,6 +1839,9 @@ function initOffice(){
   initOfficePhotos();
   initOfficeRequests(req=>openForm(null, "", req));
   initOfficePeople(k=>{ if(k !== person){ person = k; render(); } else render(); });
+  window.__officeToast = toast;
+  CUST.onChange(()=>render()); CUST.start(); initOfficeCust();
+  $("custs").onclick = e=>{ const b = e.target.closest("[data-cust]"); if(!b) return; const k = b.dataset.cust; cust = (k === cust) ? "" : k; render(); };
   Live.onChange(d=>{ DATA=d; render(); if(editing){ const it=cur(); if(it) renderState(it); } });
   render(); renderConn();
 }
@@ -2789,6 +2915,20 @@ function initOfficeDrawings(){
     render(); $("drwDlg").showModal(); loadHistory();
   }
   window.openItemDrawings = openDlg;
+  /* 新しい製作指示の窓から（2026-11-25）：登録したばかりの品に、選んであった PDF を第1版として付ける。
+     書き込み方は「図面」の窓と同じ（PDF を新しい名前で置く → 今の図面と履歴をひとまとめで記録）。Rules は変えない。
+     失敗した時は {step:"upload"|"record", e} を投げる（品の登録はそのまま。窓が知らせる） */
+  window.attachFirstDrawing = async (k, br, f, onProgress)=>{
+    if(!canAttach) throw { step:"upload", e:{ code:"denied" } };
+    const fileId = DRW.newFileId(), path = DRW.pathOf(k, br, fileId), name = f.name.slice(0,200);
+    try{ await DRW.uploadPdf(path, f, onProgress); }catch(e){ throw { step:"upload", e }; }
+    const iRef = db.collection("jobs").doc(k).collection("kojo_items").doc(br), b = db.batch(), ev = iRef.collection("events").doc();
+    const info = { fileId, path, name, size:f.size, rev:1, at:FV.serverTimestamp(), by:ME.uid, byName:ME.rname };
+    b.set(ev, { at:FV.serverTimestamp(), by:ME.uid, name:ME.rname, type:"drawing", detail:("第1版 " + name).slice(0,500), from:"", to:fileId });
+    b.update(iRef, { drawingPdf: info, lastEvent: ev.id, updatedAt: FV.serverTimestamp(), updatedBy: ME.uid });
+    try{ await Promise.race([b.commit(), new Promise((_, ng)=>setTimeout(()=>ng({code:"timeout"}), 20000))]); }
+    catch(e){ throw { step:"record", e }; }
+  };
 
   $("list").addEventListener("click", e=>{
     const b = e.target.closest("[data-drw]"); if(!b) return;
@@ -3192,6 +3332,158 @@ function initOfficePeople(onFilter){
   PEOPLE.onChange(()=>{ fillSel(); notice(); onFilter(key); });
   Live.onChange(()=>fillSel());
   fillSel(); notice();
+}
+/* =====================================================================
+   事務所の画面：お客さん（注番の頭2文字）のカード（2026-11-25）
+   ・分け方は よつば台帳 と同じ（台帳の js/keisan.js の companyOf と、js/app.js の companyTiles）
+     1. 固定の注番の表にあれば「固定の注番（工場など）」（年をのぞいて見る。MM26000 → MM000）
+     2. 注番の会社の表（頭2文字 → 名前）。表になければ「頭文字 XX（会社の表にない）」
+     3. まとめ：手で決めたまとめ（map）が先。なければ、名前の最初の5文字が同じ会社が2つ以上あれば1枚にまとめる
+        （例「見本ポンプ保全」「見本ポンプ施設」→「見本ポンプ」）。固定の注番はまとめない
+   ・まとめ方は、今ある品ぜんぶ（未完了・完了・取り消し）で決める（タブを切りかえてもカードが入れかわらない）
+   ・表は settings/kaisha の text（1行に「記号 名前」）。事務所が「お客さんの名前」の窓で直す（v2.2）。
+     表がまだ無い・1つも読めない時は、カードを出さない
+   ===================================================================== */
+const CUST = (()=>{
+  let T = { kaisha:{}, kotei:{}, map:{} }, loaded = false, cbs = [], rawText = "", savedAt = null;
+  const GROUP_LEN = 5;
+  const fire = ()=>cbs.forEach(cb=>{ try{ cb(); }catch(e){} });
+  const obj = v => v && typeof v === "object" ? v : {};
+  function companyOf(no){
+    no = normNo(no).toUpperCase();
+    if(!no) return { code:"", name:"注番なし" };
+    const p = no.slice(0, 2);
+    if(T.kotei[p + no.slice(4)]) return { code:"固定", name:"固定の注番（工場など）" };
+    const k = T.kaisha[p];
+    return { code:p, name:(k && typeof k.name === "string" && k.name) || ("頭文字 " + p + "（会社の表にない）") };
+  }
+  function groupKey(c){
+    if(!c.code || c.code === "固定") return "";
+    if(typeof T.map[c.code] === "string" && T.map[c.code]) return T.map[c.code];
+    const n = [...c.name];
+    return n.length > GROUP_LEN ? n.slice(0, GROUP_LEN).join("") : "";
+  }
+  /* 会社の表の文字を読む。1行に1つ：「AB 見本ポンプ保全」か、一覧表からコピーした「見本ポンプ保全<TAB>AB」。
+     記号は 英字2つ（会社）か、英字2つ＋数字5つ（固定の注番。年はのぞいて MM26000 → MM000 で見る）。
+     名前のうしろの、ひらがなだけの読み（「見本建設 みほんけんせつ」の「みほんけんせつ」）は外す */
+  function parse(text){
+    const kaisha = {}, kotei = {}, bad = [], dup = [];
+    const isCode = t => /^[A-Za-z]{2}([0-9]{5})?$/.test(t);
+    const hira = t => /^[\u3041-\u309f\u30fc]+$/.test(t);
+    String(text || "").split(/\r?\n/).forEach(raw=>{
+      const n0 = raw.normalize("NFKC"), line = n0.replace(/\s+/g, " ").trim();
+      if(!line) return;
+      let code = "", rest = [];
+      if(n0.includes("\t")){
+        /* 一覧表からコピーした行（タブで区切られている）：記号の列をさがす。のこりの列が名前 */
+        const cols = n0.split("\t").map(c=>c.replace(/\s+/g, " ").trim()).filter(Boolean);
+        const ci = cols.findIndex(isCode);
+        if(ci >= 0 && cols.length >= 2){ code = cols[ci]; rest = cols.filter((_, i)=>i !== ci).join(" ").split(" "); }
+      }else{
+        /* 手で書いた行：「記号 名前」が先。だめなら「名前 記号」 */
+        const tk = line.split(" ");
+        if(tk.length >= 2 && isCode(tk[0])){ code = tk[0]; rest = tk.slice(1); }
+        else if(tk.length >= 2 && isCode(tk[tk.length - 1])){ code = tk[tk.length - 1]; rest = tk.slice(0, -1); }
+      }
+      /* うしろの読み（ひらがなだけ）は、前に漢字やカタカナがある時だけ外す（「みらい けんせつ」のような名前は外さない） */
+      if(rest.length >= 2 && hira(rest[rest.length - 1]) && !rest.slice(0, -1).every(hira)) rest = rest.slice(0, -1);
+      const name = rest.join(" ").slice(0, 40);
+      if(!code || !name){ bad.push(line.slice(0, 60)); return; }
+      code = code.toUpperCase();
+      if(code.length === 2){ if(kaisha[code]) dup.push(code); kaisha[code] = { name }; }
+      else { const k = code.slice(0, 2) + code.slice(4); if(kotei[k]) dup.push(code); kotei[k] = { name, code }; }
+    });
+    /* 保存する文：同じ記号が2回ある時は、あとの行だけ残す */
+    const outText = Object.entries(kaisha).map(([c, v])=>c + " " + v.name).concat(Object.values(kotei).map(v=>v.code + " " + v.name)).join("\n");
+    return { kaisha, kotei, bad, dup, nK:Object.keys(kaisha).length, nF:Object.keys(kotei).length, text:outText };
+  }
+  return {
+    onChange(cb){ cbs.push(cb); },
+    start(){
+      db.collection("settings").doc("kaisha").onSnapshot(s=>{
+        const d = s.exists ? s.data() : null;
+        rawText = d && typeof d.text === "string" ? d.text : "";
+        const v = d && d.updatedAt;
+        savedAt = !v ? null : typeof v.toMillis === "function" ? v.toMillis() : typeof v.toDate === "function" ? v.toDate().getTime()
+          : typeof v.seconds === "number" ? v.seconds * 1000 : typeof v === "number" ? v : null;
+        const r = parse(rawText);
+        T = { kaisha:r.kaisha, kotei:r.kotei, map:{} };
+        loaded = r.nK + r.nF > 0;
+        fire();
+      }, ()=>{ loaded = false; rawText = ""; fire(); });
+    },
+    ready(){ return loaded; },
+    text(){ return rawText; },
+    savedAt(){ return savedAt; },
+    parse,
+    companyOf,
+    /* カードの分け方：jobs（Live.data.jobs）の注番から {keyOf(no) → カードのキー, info[キー] → {label, codes:[…]}} */
+    plan(jobs){
+      const comps = new Map();   // 会社の名前 → {c, codes:Set}
+      Object.values(jobs || {}).forEach(j=>{
+        const c = companyOf(j.no), g = comps.get(c.name) || { c, codes:new Set() };
+        g.codes.add(c.code); comps.set(c.name, g);
+      });
+      const byKey = new Map();
+      for(const g of comps.values()){ const k = groupKey(g.c); const kk = k || "\u0000" + g.c.name; (byKey.get(kk) || byKey.set(kk, []).get(kk)).push(g); }
+      const toCard = new Map(), info = {};
+      for(const [k, gs] of byKey){
+        if(!k.startsWith("\u0000") && gs.length >= 2){
+          const key = "g:" + k; info[key] = { label:k, sub:gs.length, codes:[] };
+          gs.forEach(g=>toCard.set(g.c.name, key));
+        }else gs.forEach(g=>{
+          const key = "c:" + g.c.name, code = g.c.code;
+          info[key] = { label:g.c.name, sub:0, codes: code && code !== "固定" && !g.c.name.startsWith("頭文字 ") ? [code] : [] };
+          toCard.set(g.c.name, key);
+        });
+      }
+      return { keyOf: no => toCard.get(companyOf(no).name) || "", info };
+    },
+  };
+})();
+
+/* 事務所：「お客さんの名前」の窓（貼って・たしかめて・保存）。書けるのは事務所の人（admin・office）だけ */
+function initOfficeCust(){
+  const $ = id=>document.getElementById(id);
+  const R = ME.roles, isOffice = !!R.admin || !!R.office;
+  $("custBtn").hidden = !isOffice;
+  if(!isOffice) return;
+  let busy = false;
+  function preview(){
+    const t = $("custText").value, r = CUST.parse(t);
+    let h = "会社 <b>" + r.nK + "</b> 件・固定の注番 <b>" + r.nF + "</b> 件";
+    const ex = Object.entries(r.kaisha).slice(0, 3).map(([c, v])=>esc(c) + " → " + esc(v.name));
+    if(ex.length) h += '<span class="ex">（読み方の見本：' + ex.join("、") + (r.nK > 3 ? " …" : "") + "）</span>";
+    if(r.dup.length) h += "<br>同じ記号が2回あります（あとの行を使います）：" + esc(r.dup.join("・"));
+    if(r.bad.length) h += '<br><span class="bad">読めなかった行（保存しません）：' + r.bad.map(esc).join("　／　") + "</span>";
+    $("custSum").innerHTML = h;
+    return r;
+  }
+  function close(){ if(busy) return; $("custDlg").close(); }
+  $("custBtn").onclick = ()=>{
+    $("custText").value = CUST.text(); $("custErr").textContent = ""; preview();
+    const at = CUST.savedAt(); $("custWhen").textContent = at ? "最後に保存：" + fmtStamp(new Date(at).toISOString()) : "まだ保存されていません";
+    $("custDlg").showModal();
+  };
+  $("custText").oninput = preview;
+  $("custClose").onclick = close; $("custCancel").onclick = close;
+  $("custDlg").addEventListener("cancel", e=>{ if(busy) e.preventDefault(); });
+  $("custSave").onclick = async ()=>{
+    const r = preview();
+    if(r.nK + r.nF === 0){ $("custErr").textContent = "1行も読めませんでした。「記号 名前」の形で入れてください"; return; }
+    if(r.text.length > 20000){ $("custErr").textContent = "長すぎます（20000文字まで）"; return; }
+    busy = true; $("custSave").disabled = true; $("custErr").textContent = "";
+    try{
+      await Promise.race([ db.collection("settings").doc("kaisha").set({ text:r.text, updatedAt:FV.serverTimestamp(), updatedBy:ME.uid }),
+        new Promise((_, ng)=>setTimeout(()=>ng({code:"timeout"}), 20000)) ]);
+      busy = false; $("custDlg").close();
+      window.__officeToast && window.__officeToast("お客さんの名前を保存しました（会社 " + r.nK + " 件・固定の注番 " + r.nF + " 件）");
+    }catch(e){
+      busy = false;
+      $("custErr").textContent = e && e.code === "permission-denied" ? "保存する権限がありません（事務所の人だけが保存できます）"
+        : e && e.code === "timeout" ? "時間がかかっています。通信がもどると保存されることがあります。少しして窓を開きなおし、保存されたか確かめてください" : "保存できませんでした（" + ((e && e.code) || e) + "）";
+    }finally{ $("custSave").disabled = false; }
+  };
 }
 </script>
 </body>
