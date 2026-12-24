@@ -911,9 +911,9 @@ function fmtDate(d){ return (d.getMonth()+1)+"/"+d.getDate()+"("+WD[d.getDay()]+
 function fmtTime(d){ return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); }
 function fmtStamp(iso){ const d=new Date(iso); return (d.getMonth()+1)+"/"+d.getDate()+" "+fmtTime(d); }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
-/* 注番の書き方をそろえる（全角の数字・英字・ハイフンを半角に、前後の空白を取る）。
+/* 注番の書き方をそろえる（全角の数字・英字・ハイフンを半角に、英字は大文字に、前後の空白を取る。大文字は 2026-12-24 から：日報の注番と同じ書き方）。
    注番の文書IDは、この「そろえた注番」そのもの → 同じ注番で2つの案件はできない */
-function normNo(no){ return String(no||"").normalize("NFKC").replace(/[‐－ー−―]/g,"-").replace(/\s+/g," ").trim(); }
+function normNo(no){ return String(no||"").normalize("NFKC").replace(/[‐－ー−―]/g,"-").replace(/\s+/g," ").trim().toUpperCase(); }
 function noProblem(no){
   if(!no) return "注番を入れてください";
   if(no.length>40) return "注番が長すぎます（40文字まで）";
@@ -1483,7 +1483,10 @@ function initOffice(){
         </div>`; }).join("")}
       </div>`).join("")
       : `<div class="nothing">${cust ? "このお客さんの品はありません（お客さんのカードの「すべて」を押すと全部出ます）" : person ? "この人の品はありません（「人で絞る」を「すべての人」にすると全部出ます）" : empty+(filter==="open"&&isOffice?"。「＋ 新しい製作指示」から登録してください":"")}</div>`;
-    $("noList").innerHTML = Object.values(DATA.jobs).map(j=>`<option value="${esc(j.no)}">${esc(j.title)}</option>`).join("");
+    /* 注番の候補：先に工場管理に登録ずみの注番、そのあと日報の注番（終わった工事はのぞく）。2026-12-24 */
+    const mine = new Set(Object.values(DATA.jobs).map(j=>normNo(j.no)));
+    $("noList").innerHTML = Object.values(DATA.jobs).map(j=>`<option value="${esc(j.no)}" label="${esc(j.title)}（登録ずみ）"></option>`).join("")
+      + PEOPLE.nippoOpen().filter(n=>!mine.has(n.no)).map(n=>`<option value="${esc(n.no)}" label="${esc(n.name)}（日報${n.owner ? "・" + esc(n.owner) : ""}）"></option>`).join("");
   }
   function renderConn(){
     const s=Live.status(), el=$("officeConn");
@@ -1542,15 +1545,21 @@ function initOffice(){
     if(editing) return;
     noConfirmed = "";
     const {raw, no, j, changed} = noState();
+    /* 日報の注番なら、件名を日報の件名で入れる（自分で書いた件名は消さない。入れたあとも直せる） */
+    const nj = !j && no ? PEOPLE.nippoJob(no) : null;
     $("fTitle").disabled=!!j;
-    if(j) $("fTitle").value=j.title; else if($("fTitle").dataset.auto) $("fTitle").value="";
-    $("fTitle").dataset.auto = j ? "1" : "";
+    if(j) $("fTitle").value=j.title;
+    else if(nj && (!$("fTitle").value.trim() || $("fTitle").dataset.auto)) $("fTitle").value=nj.name;
+    else if($("fTitle").dataset.auto) $("fTitle").value="";
+    $("fTitle").dataset.auto = (j || (nj && $("fTitle").value === nj.name)) ? "1" : "";
     const prob = no ? noProblem(no) : "";
-    let h = !raw ? "登録済みの注番を選ぶと、その注番に品を足します"
+    let h = !raw ? "一覧から選べます（工場管理に登録ずみの注番と、日報の注番）。日報の注番を選ぶと件名が入ります"
           : prob ? "⚠ "+prob
           : j ? "登録済みの注番「"+no+"」（件名："+j.title+"）に、枝番 "+nextBr(j)+" として足します。新しい案件は作りません"
-          : "新しい注番「"+no+"」として登録します";
-    if(raw && changed && !prob) h += "（入力：「"+raw+"」→ 全角・半角をそろえて「"+no+"」）";
+          : nj && nj.closed ? "⚠ 日報では終わった工事の注番です（"+nj.name+"）。まちがいがないか確かめてください"
+          : nj ? "日報の注番「"+no+"」（"+(nj.owner ? "担当："+nj.owner+"・" : "")+"件名は日報から入れました）。新しい注番として登録します"
+          : "新しい注番「"+no+"」として登録します（日報の注番の一覧にはありません）";
+    if(raw && changed && !prob) h += "（入力：「"+raw+"」→ 書き方をそろえて「"+no+"」）";
     $("fNoHint").textContent = h;
     $("fNoHint").classList.toggle("long", !!raw && (changed || !!prob));
   });
@@ -1568,7 +1577,7 @@ function initOffice(){
     const editable = isOffice && (!it || (!it.done && !it.wait && !it.canceled));
     $("dlgTitle").textContent = isEdit ? (j.no+"-"+it.br+(editable?" を直す":" の内容")) : "新しい製作指示";
     $("fNo").value = isEdit ? j.no : (presetNo||""); $("fNo").disabled = isEdit;
-    $("fNoHint").textContent = isEdit ? "" : "登録済みの注番を選ぶと、その注番に品を足します";
+    $("fNoHint").textContent = isEdit ? "" : "一覧から選べます（工場管理に登録ずみの注番と、日報の注番）。日報の注番を選ぶと件名が入ります";
     $("fTitle").value = isEdit ? j.title : ""; $("fTitle").disabled = isEdit;
     kind = it ? it.kind : "配管"; syncKind();
     $("fWhat").value=it?it.what:""; $("fQty").value=it?it.qty:""; $("fDue").value=it?it.due:""; $("fUrgent").checked=it?!!it.urgent:false;
@@ -3262,21 +3271,30 @@ function initOfficeRequests(openFromReq){
    ・読むだけ。日報アプリ・日報のデータには書かない
    ===================================================================== */
 const PEOPLE = (()=>{
-  let owners = {}, lastWork = null, cbs = [];
+  let owners = {}, lastWork = null, cbs = [], njobs = {};   // njobs：日報の注番の一覧（注番 → {no, name, owner, fixed, closed}）
+  /* 日報の件名の半角カナを、画面に出す時だけ全角にする（日報のデータは変えない） */
+  const zen = s => String(s || "").replace(/[\uFF61-\uFF9F]+/g, m=>m.normalize("NFKC"));
   const normName = s => String(s || "").normalize("NFKC").replace(/\s+/g, "");
   const fire = ()=>cbs.forEach(cb=>{ try{ cb(); }catch(e){} });
   const api = {
     onChange(cb){ cbs.push(cb); },
     start(){
       db.collection("nippoMirror").doc("jobs").onSnapshot(s=>{
-        owners = {};
+        owners = {}; njobs = {};
         const it = s.exists ? (s.data().items || {}) : {};
-        Object.values(it).forEach(j=>{ if(j && typeof j.no === "string") owners[j.no] = String(j.owner || ""); });
+        Object.values(it).forEach(j=>{ if(j && typeof j.no === "string"){
+          owners[j.no] = String(j.owner || "");
+          njobs[j.no] = { no:j.no, name:zen(j.name), owner:String(j.owner || ""), fixed:!!j.fixed, closed:!!j.closed };
+        } });
         fire();
-      }, ()=>{ owners = {}; fire(); });
+      }, ()=>{ owners = {}; njobs = {}; fire(); });
       db.collection("nippoMirror").doc("lastWork").onSnapshot(s=>{ lastWork = s.exists ? s.data() : null; fire(); }, ()=>{ lastWork = null; fire(); });
     },
-    normName,
+    normName, zen,
+    /* 日報の注番（終わった工事もふくむ）。なければ null */
+    nippoJob(no){ return njobs[normNo(no)] || null; },
+    /* 新しい製作指示の注番の候補：日報の注番のうち、終わっていないもの（新しい番号から） */
+    nippoOpen(){ return Object.values(njobs).filter(j=>!j.closed).sort((a,b)=>b.no.localeCompare(a.no)); },
     /* 注番の担当（日報）。日報の一覧にない注番は "" */
     owner(no){ return owners[normNo(no)] || ""; },
     /* 絞るための名前の一覧：いまの品の、担当（日報）と依頼した人 */
