@@ -1379,8 +1379,9 @@ function initOffice(){
   const R=ME.roles, isAdmin=!!R.admin, isOffice=isAdmin||!!R.office, isApprover=isAdmin||!!R.approver;
 
   $("meName").textContent = ME.name;
-  $("meRoles").innerHTML = [isAdmin&&"管理者", R.office&&"事務所", R.approver&&"完了", R.display&&"工場"].filter(Boolean)
-    .map(t=>`<span class="badge">${t}</span>`).join(" ");
+  /* 名前の横の権限の札（管理者・事務所・完了）は出さない（2026-12-24 オーナー。みんなで1つのアカウントを使うので、見出しをすっきりさせる）。
+     何ができるかは「権限の設定」で見る */
+  $("meRoles").innerHTML = "";
   $("rolesBtn").hidden = !isAdmin;
   $("newBtn").hidden = !isOffice;
   $("oThemeBtn").onclick = toggleTheme;
