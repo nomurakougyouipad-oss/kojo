@@ -1112,7 +1112,10 @@ const firebaseConfig = {
     const LIB = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/legacy/build/";
     const SHA = { "pdf.min.mjs":"bccc24ea711db8e44503629519904a5292d73b9daaa214bbe7cdcc282b0f4259",
                   "pdf.worker.min.mjs":"145d2dd3ab0c86151011dba95acfa2d5336e2accd59388ea43dbee0efddaaec6" };
-    const V = { doc:null, page:1, pages:0, zoom:1, fit:1, sizes:[], els:[], rendered:new Map(), tasks:new Map(), seq:0, timer:0 };
+    const V = { doc:null, page:1, pages:0, zoom:1, fit:1, sizes:[], els:[], base:new Map(), detail:new Map(), seq:0, timer:0, busy:false, again:false, task:null };
+    /* 開いた図面のファイルは、アプリを開いている間だけ覚えておく（同じ図面を開き直す時にダウンロードし直さない。版ごとにファイルが別なので、古い中身を見ることはない）。
+       スマホの中には保存しない（スマホを止めたら見られなくなるように）。覚えるのは最後の2つまで */
+    const FILES = new Map();
     async function fetchChecked(name){
       let b;
       try{ const r = await fetch(LIB + name, { mode:"cors" }); if(!r.ok) throw 0; b = await r.arrayBuffer(); }catch(e){ throw { code:"pdfjs-load" }; }
@@ -1131,13 +1134,16 @@ const firebaseConfig = {
       return libP;
     }
     async function bytesOf(path){
+      if(FILES.has(path)){ const b = FILES.get(path); FILES.delete(path); FILES.set(path, b); return b; }
       if(!navigator.onLine) throw { code:"offline" };
       const t = await auth.currentUser.getIdToken();
       let r;
       try{ r = await fetch(API + "/" + encodeURIComponent(path) + "?alt=media", { headers:{ Authorization:"Firebase " + t }, cache:"no-store" }); }
       catch(e){ throw { code:"network" }; }
       if(!r.ok) throw { code: r.status === 403 ? "denied" : r.status === 404 ? "notfound" : "http-" + r.status };
-      return new Uint8Array(await r.arrayBuffer());
+      const b = new Uint8Array(await r.arrayBuffer());
+      FILES.set(path, b); while(FILES.size > 2) FILES.delete(FILES.keys().next().value);
+      return b;
     }
     function errText(e){
       const c = e && e.code;
@@ -1151,28 +1157,34 @@ const firebaseConfig = {
     }
     function msg(t){ $("pdfMsg").textContent = t || ""; $("pdfMsg").hidden = !t; }
     /* 2026-12-24：全部のページを縦にならべて、指でスクロールして見る。2本指で広げると図面だけが大きくなる（画面ぜんたいは拡大しない）。
-       ページは見えているあたりだけ絵にして、遠くのページの絵は消す（スマホの記憶が足りなくならないように） */
+       絵は2つの重ね：
+       ・ふつうの大きさの絵（base）：全部のページを1回だけ描いて、閉じるまで消さない（スクロールで戻っても白くならない）。見えているページから先に描く
+       ・大きくした時の細かい絵（detail）：見えているページだけ描き、離れたら消す（スマホの記憶が足りなくならないように）。描けるまでは base を引きのばして見せる
+       描くのは1枚ずつ順番に（同時に描かない） */
     const box = $("pdfBox"), host = $("pdfPages");
     async function open(path, title){
       const seq = ++V.seq;
       $("pdfTitle").textContent = title || "図面"; $("pdfView").hidden = false;
       clearPages(); V.doc = null; V.pages = 0; V.page = 1; V.zoom = 1; bar();
-      msg("図面を読み込んでいます…");
+      msg(FILES.has(path) ? "" : "図面を読み込んでいます…");
       try{
         const [lib, bytes] = await Promise.all([loadLib(), bytesOf(path)]);
         if(seq !== V.seq) return;
-        let doc; try{ doc = await lib.getDocument({ data:bytes, isEvalSupported:false, enableXfa:false }).promise; }catch(e){ throw { code:"bad-pdf" }; }
+        /* pdf.js は渡した中身を使いきる（空になる）ので、覚えている中身の写しを渡す */
+        let doc; try{ doc = await lib.getDocument({ data:bytes.slice(), isEvalSupported:false, enableXfa:false }).promise; }catch(e){ throw { code:"bad-pdf" }; }
         if(seq !== V.seq){ try{ doc.destroy(); }catch(e){} return; }
         const sizes = [];
         for(let n = 1; n <= doc.numPages; n++){ const pg = await doc.getPage(n), vp = pg.getViewport({ scale:1 }); sizes.push({ w:vp.width, h:vp.height }); if(seq !== V.seq){ try{ doc.destroy(); }catch(e){} return; } }
         V.doc = doc; V.pages = doc.numPages; V.page = 1; V.sizes = sizes; msg("");
         V.els = sizes.map((z, i)=>{ const d = document.createElement("div"); d.className = "pg"; d.dataset.n = i + 1; host.appendChild(d); return d; });
-        fitWidth(); layout(); box.scrollTop = 0; box.scrollLeft = 0; bar(); await renderVisible();
+        fitWidth(); layout(); box.scrollTop = 0; box.scrollLeft = 0; bar(); pump();
       }catch(e){ if(seq === V.seq) msg(errText(e)); }
     }
+    function freeCanvas(c){ if(c){ c.width = c.height = 0; c.remove(); } }
     function clearPages(){
-      for(const t of V.tasks.values()){ try{ t.cancel(); }catch(e){} } V.tasks.clear();
-      for(const c of V.rendered.values()){ c.width = c.height = 0; } V.rendered.clear();
+      if(V.task){ try{ V.task.cancel(); }catch(e){} V.task = null; }
+      for(const c of V.base.values()) freeCanvas(c); V.base.clear();
+      for(const c of V.detail.values()) freeCanvas(c); V.detail.clear();
       host.innerHTML = ""; host.style.width = ""; host.style.transform = ""; V.els = []; V.sizes = [];
     }
     function close(){
@@ -1192,45 +1204,74 @@ const firebaseConfig = {
       V.els.forEach((d, i)=>{ const w = Math.floor(V.sizes[i].w * L), h = Math.floor(V.sizes[i].h * L); d.style.width = w + "px"; d.style.height = h + "px"; mw = Math.max(mw, w); });
       host.style.width = Math.max(box.clientWidth, mw + 16) + "px";
     }
-    /* いま見えているページ（画面のまん中にあるページ）の番号 */
+    /* いま見えているページ（画面のまん中にあるページ）の番号。いちばん下までスクロールしたら最後のページ */
     function pageAtCenter(){
-      /* いちばん下までスクロールしたら最後のページ（最後のページが画面より短いと、まん中に来ないため） */
       if(box.scrollHeight > box.clientHeight + 4 && box.scrollTop + box.clientHeight >= box.scrollHeight - 4) return V.pages;
       const y = box.scrollTop + box.clientHeight / 2; let n = 1;
       V.els.forEach((d, i)=>{ if(d.offsetTop <= y) n = i + 1; });
       return n;
     }
-    /* 見えているあたり（上下に画面の半分ずつ足した所）のページだけ絵にする */
-    function wantPages(){
-      const top = box.scrollTop - box.clientHeight / 2, bot = box.scrollTop + box.clientHeight * 1.5, out = [];
+    /* 画面に見えているページ（extra：上下に足す画面の割合） */
+    function visible(extra){
+      const top = box.scrollTop - box.clientHeight * extra, bot = box.scrollTop + box.clientHeight * (1 + extra), out = [];
       V.els.forEach((d, i)=>{ if(d.offsetTop + d.offsetHeight > top && d.offsetTop < bot) out.push(i); });
       return out;
     }
-    function schedule(){ clearTimeout(V.timer); V.timer = setTimeout(renderVisible, 150); }
-    async function renderVisible(){
-      if(!V.doc) return;
-      const seq = V.seq, L = scaleNow(), want = new Set(wantPages());
-      for(const [i, c] of V.rendered){ if(!want.has(i)){ c.width = c.height = 0; c.remove(); V.rendered.delete(i); } }
-      for(const i of want){
-        const cur = V.rendered.get(i); if(cur && cur.dataset.scale === String(L)) continue;
-        await renderPage(i, L, seq); if(seq !== V.seq || L !== scaleNow()) return;
-      }
+    /* 見えているページから近い順 */
+    function byDistance(list){
+      const c = box.scrollTop + box.clientHeight / 2;
+      return list.slice().sort((a, b)=>Math.abs(V.els[a].offsetTop + V.els[a].offsetHeight / 2 - c) - Math.abs(V.els[b].offsetTop + V.els[b].offsetHeight / 2 - c));
     }
-    async function renderPage(i, L, seq){
-      const page = await V.doc.getPage(i + 1), z = V.sizes[i];
-      let px = window.devicePixelRatio || 1;
-      const MAXPX = 10e6, need = z.w * z.h * L * L * px * px;   // 1ページの絵の大きさの上限（スマホの記憶が足りなくならないように）
+    function schedule(){ clearTimeout(V.timer); V.timer = setTimeout(pump, 120); }
+    /* 次に描くもの：①見えているページの base ②大きくしている時は見えているページの detail ③残りのページの base（近い順） */
+    function nextJob(){
+      const vis = byDistance(visible(0.25));
+      for(const i of vis) if(!V.base.has(i)) return { i, kind:"base" };
+      if(V.zoom > 1.01){ const L = scaleNow(); for(const i of vis){ const c = V.detail.get(i); if(!c || c.dataset.scale !== String(L)) return { i, kind:"detail", L }; } }
+      for(const i of byDistance(V.els.map((d, i)=>i))) if(!V.base.has(i)) return { i, kind:"base" };
+      return null;
+    }
+    /* 大きくしていない時・見えなくなったページの detail は消す */
+    function dropDetails(){
+      const keep = V.zoom > 1.01 ? new Set(visible(0.5)) : new Set();
+      for(const [i, c] of V.detail){ if(!keep.has(i) || c.dataset.scale !== String(scaleNow())){ if(!keep.has(i)){ freeCanvas(c); V.detail.delete(i); } } }
+    }
+    async function pump(){
+      if(!V.doc) return;
+      if(V.busy){ V.again = true; return; }
+      V.busy = true;
+      try{
+        for(;;){
+          V.again = false; dropDetails();
+          const job = nextJob(); if(!job) break;
+          const seq = V.seq;
+          const ok = await draw(job, seq);
+          if(seq !== V.seq || !V.doc) break;
+          if(!ok) break;
+        }
+      }finally{ V.busy = false; }
+      if(V.again && V.doc) pump();
+    }
+    /* 1枚描く。base はふつうの大きさ（画面の細かさは 2.5倍まで）、detail はいまの大きさ（1ページ 10M 画素まで） */
+    async function draw(job, seq){
+      const { i, kind } = job, z = V.sizes[i], page = await V.doc.getPage(i + 1);
+      const L = kind === "base" ? V.fit : job.L;
+      let px = window.devicePixelRatio || 1; if(kind === "base") px = Math.min(px, 2.5);
+      const MAXPX = kind === "base" ? Math.min(6e6, 60e6 / Math.max(1, V.pages)) : 10e6, need = z.w * z.h * L * L * px * px;
       if(need > MAXPX) px = px * Math.sqrt(MAXPX / need);
       const vp = page.getViewport({ scale: L * px }), c = document.createElement("canvas");
-      c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
-      const old = V.tasks.get(i); if(old){ try{ old.cancel(); }catch(e){} }
-      const task = page.render({ canvas:c, canvasContext:c.getContext("2d"), viewport:vp }); V.tasks.set(i, task);
-      try{ await task.promise; }catch(e){ c.width = c.height = 0; return; }
-      finally{ if(V.tasks.get(i) === task) V.tasks.delete(i); }
-      if(seq !== V.seq || L !== scaleNow() || !V.els[i]){ c.width = c.height = 0; return; }
-      c.dataset.scale = String(L);
-      const prev = V.rendered.get(i); if(prev){ prev.width = prev.height = 0; prev.remove(); }
-      V.els[i].appendChild(c); V.rendered.set(i, c);
+      c.width = Math.max(1, Math.floor(vp.width)); c.height = Math.max(1, Math.floor(vp.height));
+      c.style.position = "absolute"; c.style.left = c.style.top = "0";
+      V.task = page.render({ canvas:c, canvasContext:c.getContext("2d"), viewport:vp });
+      try{ await V.task.promise; }catch(e){ c.width = c.height = 0; V.task = null; return false; }
+      V.task = null;
+      if(seq !== V.seq || !V.els[i]){ c.width = c.height = 0; return false; }
+      if(kind === "base"){ c.dataset.base = "1"; freeCanvas(V.base.get(i)); V.els[i].insertBefore(c, V.els[i].firstChild); V.base.set(i, c); }
+      else{
+        if(L !== scaleNow()){ c.width = c.height = 0; return true; }   // 描いている間に大きさが変わった → 描き直す
+        c.dataset.scale = String(L); freeCanvas(V.detail.get(i)); V.els[i].appendChild(c); V.detail.set(i, c);
+      }
+      return true;
     }
     /* 大きさを変える。cx, cy（画面の中の点）の所がずれないようにする */
     function zoomTo(z, cx, cy){
@@ -1248,7 +1289,12 @@ const firebaseConfig = {
       box.scrollTop = Math.max(0, d.offsetTop - 8); V.page = n; bar(); schedule();
     }
     box.addEventListener("scroll", ()=>{ if(!V.doc) return; const n = pageAtCenter(); if(n !== V.page){ V.page = n; bar(); } schedule(); }, { passive:true });
-    window.addEventListener("resize", ()=>{ if(!V.doc || $("pdfView").hidden) return; const n = V.page; fitWidth(); layout(); goPage(n); });
+    window.addEventListener("resize", ()=>{
+      if(!V.doc || $("pdfView").hidden) return;
+      const n = V.page, f0 = V.fit; fitWidth(); layout();
+      if(Math.abs(V.fit - f0) > 0.001){ for(const c of V.base.values()) freeCanvas(c); V.base.clear(); }   // 画面の向きが変わったら、ふつうの大きさの絵を描き直す
+      goPage(n);
+    });
     $("pdfClose").onclick = close;
     $("pdfPrev").onclick = ()=>goPage(V.page - 1);
     $("pdfNext").onclick = ()=>goPage(V.page + 1);
@@ -1258,7 +1304,7 @@ const firebaseConfig = {
     /* 指1本：ふつうにスクロール。2本：図面だけ広げる・縮める */
     pinchable(box, host, ()=>V.zoom, (z, cx, cy)=>zoomTo(z, cx, cy));
     box.addEventListener("dblclick", e=>{ const r = box.getBoundingClientRect(); zoomTo(V.zoom >= 2 ? 1 : V.zoom * 2, e.clientX - r.left, e.clientY - r.top); });
-    return { open, close, get state(){ return { page:V.page, pages:V.pages, zoom:V.zoom, loaded:!!V.doc, rendered:V.rendered.size }; } };
+    return { open, close, get state(){ return { page:V.page, pages:V.pages, zoom:V.zoom, loaded:!!V.doc, base:V.base.size, detail:V.detail.size, rendered:V.base.size, cached:FILES.size }; } };
   })();
   window.__pdf = PDF;
 
