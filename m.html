@@ -28,6 +28,9 @@
   .big.purple{background:var(--purple); border-color:var(--purple)}
   .big:disabled{opacity:.5}
   .link{background:none; border:0; color:var(--sub); text-decoration:underline; font-size:15px; padding:8px; cursor:pointer; font-family:inherit}
+  /* もどるボタン：小さく薄いと見つけにくいので、黒い文字・黒いふちの大きめのボタンにする（2026-12-24 オーナー） */
+  .back{align-self:flex-start; background:#fff; color:var(--ink); border:2px solid var(--dark); border-radius:12px; font-size:19px; font-weight:800; padding:12px 20px; cursor:pointer; font-family:inherit}
+  .back:disabled{opacity:.5}
   .target{background:#e8eefb; border-radius:12px; padding:12px 14px; font-size:18px; font-weight:800}
   .target small{display:block; font-weight:600; color:var(--sub); font-size:14px}
   input.txt, textarea{width:100%; font-size:18px; padding:13px 14px; border:2px solid var(--line); border-radius:12px; background:#fff; font-family:inherit}
@@ -141,7 +144,7 @@
 
   <!-- 品のくわしい画面：指示・図面・写真 → 写真を送る・質問する -->
   <section id="sJob" hidden>
-    <button class="link" id="jBack" style="align-self:flex-start">← 一覧にもどる</button>
+    <button class="back" id="jBack">← 一覧にもどる</button>
     <div class="jhead" id="jHead"></div>
     <div class="stat bad" id="jGone" hidden>この品は、事務所で完了か取り消しになりました</div>
     <button class="big light" id="jDrw" hidden></button>
@@ -159,7 +162,7 @@
   </section>
 
   <section id="sItem" hidden>
-    <button class="link" id="iBack" style="align-self:flex-start">← 品の画面にもどる</button>
+    <button class="back" id="iBack">← 品の画面にもどる</button>
     <div class="target" id="iTarget"></div>
     <div class="tabs" id="iTabs"><button data-t="progress">途中</button><button data-t="done">完成</button><button data-t="question">質問</button></div>
     <div class="row"><button class="big light" id="iCam">📷 撮る</button><button class="big light" id="iLib">🖼 アルバム</button></div>
@@ -173,7 +176,7 @@
   </section>
 
   <section id="sInsp" hidden>
-    <button class="link" id="kBack" style="align-self:flex-start">← 一覧にもどる</button>
+    <button class="back" id="kBack">← 一覧にもどる</button>
     <div class="target" id="kTarget"></div>
     <div class="card"><div class="msg">現物を見て、よければ「検品OK」を押してください</div>
       <div class="sub">押すと、この品は「完了」になります。直すところがある時は、押さずに事務所に伝えてください（事務所で差し戻せます）。</div></div>
@@ -184,7 +187,7 @@
 
   <!-- 自分の質問と回答 -->
   <section id="sQ" hidden>
-    <button class="link" id="qBack" style="align-self:flex-start">← 一覧にもどる</button>
+    <button class="back" id="qBack">← 一覧にもどる</button>
     <div class="target" id="qTarget"></div>
     <div id="qBody" style="display:flex; flex-direction:column; gap:12px"></div>
     <button class="big green" id="qAck" hidden>回答を見ました</button>
@@ -193,7 +196,7 @@
 
   <!-- 製作依頼を出す（v2.1）：事務所に届く → 事務所が確かめて工場の仕事にする -->
   <section id="sReqForm" hidden>
-    <button class="link" id="rqBack" style="align-self:flex-start">← 一覧にもどる</button>
+    <button class="back" id="rqBack">← 一覧にもどる</button>
     <div class="card"><div class="msg">製作依頼を出す</div><div class="sub">事務所に届きます。事務所が確かめて、工場の仕事にします</div></div>
     <div class="lab">注番</div>
     <div class="target" id="rqNoSel" hidden></div>
@@ -218,7 +221,7 @@
 
   <!-- 自分の製作依頼 -->
   <section id="sReq" hidden>
-    <button class="link" id="rBack" style="align-self:flex-start">← 一覧にもどる</button>
+    <button class="back" id="rBack">← 一覧にもどる</button>
     <div id="rBody" style="display:flex; flex-direction:column; gap:12px"></div>
     <button class="big light" id="rItem" hidden>品の画面を見る</button>
     <button class="big red" id="rWithdraw" hidden>この依頼を取り下げる</button>
