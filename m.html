@@ -87,10 +87,17 @@
   /* 画面ぜんたいは指で拡大しない（2026-12-24。拡大したまま固まるのを防ぐ）。図面と写真は、その中だけ2本指で拡大する */
   *{touch-action:pan-x pan-y}
   .full .fbox{flex:1; overflow:auto; touch-action:pan-x pan-y; position:relative; background:#555; -webkit-overflow-scrolling:touch; overscroll-behavior:contain}
-  /* 図面：全部のページを縦にならべてスクロールで見る */
-  #pdfPages{padding:8px 0; transform-origin:0 0}
-  #pdfPages .pg{margin:0 auto 8px; background:#fff; position:relative; overflow:hidden}
+  /* 図面（2026-12-24 作り直し）：写真と同じように、ページを小さな絵で並べる → 押したページだけを画面いっぱいに出して、指で広げる */
+  #pdfPages{transform-origin:0 0; position:relative}
+  #pdfPages.grid{display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:12px; align-content:start}
+  #pdfPages .thumb{display:flex; flex-direction:column; gap:6px; padding:6px; border:0; border-radius:12px; background:#fff; color:var(--ink); font-size:18px; font-weight:800; font-family:inherit; cursor:pointer}
+  #pdfPages .tbox{position:relative; width:100%; background:#e5e7eb; overflow:hidden; border-radius:4px}
+  #pdfPages .tbox canvas{position:absolute; inset:0; width:100%; height:100%}
+  #pdfPages .tbox .tfail{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:14px; color:#7c2d12; background:#fff7ed; padding:6px; text-align:center}
+  #pdfPages.one{display:flex; align-items:center; justify-content:center}
+  #pdfPages .pg{flex:none; background:#fff; position:relative; overflow:hidden}
   #pdfPages .pg canvas{display:block; width:100%; height:100%}
+  .full .fhint{font-size:16px; font-weight:700}
   #pdfPages .pgfail{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:12px; text-align:center; font-size:15px; font-weight:700; color:#7c2d12; background:#fff7ed}
   #phHost{display:flex; align-items:center; justify-content:center; min-width:100%; min-height:100%; transform-origin:0 0}
   #phHost img{display:block; flex:none; max-width:none}
@@ -238,12 +245,12 @@
   </section>
 </main>
 
-<!-- 図面（PDF）を見る：画面いっぱい。指1本で動かす、2本で広げる・縮める -->
+<!-- 図面（PDF）を見る：画面いっぱい。ページの一覧 → 押したページだけを出す。指1本で動かす、2本で広げる・縮める -->
 <div class="full" id="pdfView" hidden>
   <div class="fbar">
     <div class="frow"><b id="pdfTitle">図面</b><button class="close" id="pdfClose">閉じる</button></div>
-    <div class="frow"><button id="pdfPrev">◀</button><span id="pdfPage"></span><button id="pdfNext">▶</button><span class="sp"></span>
-      <button id="pdfOut">－</button><button id="pdfIn">＋</button><button id="pdfFit">全体</button></div>
+    <div class="frow"><span class="fhint" id="pdfHint"></span><button id="pdfList">← ページ一覧</button><span class="sp"></span>
+      <button id="pdfPrev">◀</button><span id="pdfPage"></span><button id="pdfNext">▶</button><button id="pdfFit">全体</button></div>
   </div>
   <div class="fbox" id="pdfBox"><div id="pdfPages"></div><div class="fmsg" id="pdfMsg" hidden></div></div>
 </div>
@@ -296,12 +303,13 @@ const firebaseConfig = {
   document.addEventListener("gesturestart", e=>e.preventDefault(), { passive:false });
   document.addEventListener("touchmove", e=>{ if(e.touches.length > 1) e.preventDefault(); }, { passive:false });
   /* 2本指で広げる・縮める：動かしている間は見た目だけ大きくして、指を離したら getZoom()×倍率 で apply(倍率, 指のまん中の x, y) */
-  function pinchable(box, host, getZoom, apply){
+  function pinchable(box, host, getZoom, apply, can){
     let P = null;
     const dist = (a, b)=>Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
     box.addEventListener("touchstart", e=>{
       if(e.touches.length !== 2) return;
       e.preventDefault();
+      if(can && !can()){ P = null; return; }
       const a = e.touches[0], b = e.touches[1], r = box.getBoundingClientRect();
       P = { d0:Math.max(1, dist(a, b)), z0:getZoom(), cx:(a.clientX + b.clientX) / 2 - r.left, cy:(a.clientY + b.clientY) / 2 - r.top, s:1 };
       host.style.transformOrigin = (box.scrollLeft + P.cx) + "px " + (box.scrollTop + P.cy) + "px";
@@ -1114,7 +1122,8 @@ const firebaseConfig = {
     const LIB = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/legacy/build/";
     const SHA = { "pdf.min.mjs":"bccc24ea711db8e44503629519904a5292d73b9daaa214bbe7cdcc282b0f4259",
                   "pdf.worker.min.mjs":"145d2dd3ab0c86151011dba95acfa2d5336e2accd59388ea43dbee0efddaaec6" };
-    const V = { doc:null, page:1, pages:0, zoom:1, fit:1, sizes:[], els:[], base:new Map(), detail:new Map(), fail:new Map(), seq:0, timer:0, busy:false, again:false, task:null };
+    const V = { doc:null, mode:"list", page:1, pages:0, zoom:1, fit:1, sizes:[], listTop:0, cards:[], thumbs:new Map(), tfail:new Map(),
+                el:null, base:null, detail:null, fail:null, dfail:null, seq:0, timer:0, busy:false, again:false, task:null };
     /* 開いた図面のファイルは、アプリを開いている間だけ覚えておく（同じ図面を開き直す時にダウンロードし直さない。版ごとにファイルが別なので、古い中身を見ることはない）。
        スマホの中には保存しない（スマホを止めたら見られなくなるように）。覚えるのは最後の2つまで */
     const FILES = new Map();
@@ -1158,16 +1167,18 @@ const firebaseConfig = {
       return "図面を読み込めません（" + (c || e) + "）";
     }
     function msg(t){ $("pdfMsg").textContent = t || ""; $("pdfMsg").hidden = !t; }
-    /* 2026-12-24：全部のページを縦にならべて、指でスクロールして見る。2本指で広げると図面だけが大きくなる（画面ぜんたいは拡大しない）。
-       絵は2つの重ね：
-       ・ふつうの大きさの絵（base）：全部のページを1回だけ描いて、閉じるまで消さない（スクロールで戻っても白くならない）。見えているページから先に描く
-       ・大きくした時の細かい絵（detail）：見えているページだけ描き、離れたら消す（スマホの記憶が足りなくならないように）。描けるまでは base を引きのばして見せる
-       描くのは1枚ずつ順番に（同時に描かない） */
+    /* 2026-12-24 作り直し（オーナー：「写真みたいに選べて、選んだらそれだけが画面に映りピンチアウトできるように」）
+       ・ページの一覧（list）：全部のページを小さな絵で2列に並べる。押したページを開く。1ページだけの図面は一覧をとばしてすぐ開く
+       ・1ページ（one）：押したページだけを画面いっぱい（ページ全体が入る大きさ）に出す。2本指で広げる・縮める、指1本で動かす、2回たたくと大きく
+         ◀ ▶ でとなりのページ。大きくしていない時は、横に払ってもとなりのページへ
+       絵は1枚ずつ順番に描く（同時に描かない）。小さな絵は閉じるまで覚えておく。1ページの絵は、そのページを見ている間だけ持つ：
+         ・ふつうの大きさの絵（base）　・大きくした時の細かい絵（detail。描けるまでは base を引きのばして見せる）
+       あるページが描けなくても、ほかのページは描く。描けなかったページには理由を出す（白いままにしない）。スマホの記憶が足りない時は、細かさを下げてもう一度描く */
     const box = $("pdfBox"), host = $("pdfPages");
     async function open(path, title){
       const seq = ++V.seq;
       $("pdfTitle").textContent = title || "図面"; $("pdfView").hidden = false;
-      clearPages(); V.doc = null; V.pages = 0; V.page = 1; V.zoom = 1; bar();
+      clearAll(); V.doc = null; V.pages = 0; V.page = 1; V.zoom = 1; V.mode = "list"; V.listTop = 0; bar();
       msg(FILES.has(path) ? "" : "図面を読み込んでいます…");
       try{
         const [lib, bytes] = await Promise.all([loadLib(), bytesOf(path)]);
@@ -1177,67 +1188,91 @@ const firebaseConfig = {
         if(seq !== V.seq){ try{ doc.destroy(); }catch(e){} return; }
         const sizes = [];
         for(let n = 1; n <= doc.numPages; n++){ const pg = await doc.getPage(n), vp = pg.getViewport({ scale:1 }); sizes.push({ w:vp.width, h:vp.height }); if(seq !== V.seq){ try{ doc.destroy(); }catch(e){} return; } }
-        V.doc = doc; V.pages = doc.numPages; V.page = 1; V.sizes = sizes; msg("");
-        V.els = sizes.map((z, i)=>{ const d = document.createElement("div"); d.className = "pg"; d.dataset.n = i + 1; host.appendChild(d); return d; });
-        fitWidth(); layout(); box.scrollTop = 0; box.scrollLeft = 0; bar(); pump();
+        V.doc = doc; V.pages = doc.numPages; V.sizes = sizes; msg("");
+        if(V.pages === 1) showOne(1); else showList();
       }catch(e){ if(seq === V.seq) msg(errText(e)); }
     }
     function freeCanvas(c){ if(c){ c.width = c.height = 0; c.remove(); } }
-    function clearPages(){
+    /* 描いている途中の絵をやめる（見る所が変わった時） */
+    function stopDraw(){ V.seq++; if(V.task){ try{ V.task.cancel(); }catch(e){} V.task = null; } clearTimeout(V.timer); }
+    function clearOne(){ freeCanvas(V.base); freeCanvas(V.detail); V.base = V.detail = null; V.fail = V.dfail = null; V.el = null; }
+    function clearAll(){
       if(V.task){ try{ V.task.cancel(); }catch(e){} V.task = null; }
-      for(const c of V.base.values()) freeCanvas(c); V.base.clear();
-      for(const c of V.detail.values()) freeCanvas(c); V.detail.clear(); V.fail.clear();
-      host.innerHTML = ""; host.style.width = ""; host.style.transform = ""; V.els = []; V.sizes = [];
+      clearOne(); for(const c of V.thumbs.values()) freeCanvas(c); V.thumbs.clear(); V.tfail.clear(); V.cards = [];
+      host.innerHTML = ""; host.className = ""; host.style.width = host.style.height = host.style.transform = ""; V.sizes = [];
     }
     function close(){
-      V.seq++; clearTimeout(V.timer); clearPages();
+      V.seq++; clearTimeout(V.timer); clearAll();
       if(V.doc){ try{ V.doc.destroy(); }catch(e){} V.doc = null; }
       $("pdfView").hidden = true;
     }
+    /* ページの一覧 */
+    function showList(){
+      if(!V.doc) return;
+      stopDraw(); clearOne(); V.mode = "list"; V.zoom = 1; V.tfail.clear();   // 描けなかった小さな絵は、一覧を開くたびにもう一度描いてみる
+      host.innerHTML = ""; host.className = "grid"; host.style.width = host.style.height = host.style.transform = "";
+      V.cards = V.sizes.map((z, i)=>{
+        const b = document.createElement("button"); b.className = "thumb"; b.dataset.n = i + 1;
+        const t = document.createElement("div"); t.className = "tbox"; t.style.aspectRatio = z.w + " / " + z.h;
+        const c = V.thumbs.get(i); if(c) t.appendChild(c);
+        if(V.tfail.has(i)) thumbFail(t);
+        const l = document.createElement("span"); l.textContent = (i + 1) + "ページ";
+        b.appendChild(t); b.appendChild(l); b.onclick = ()=>showOne(i + 1); host.appendChild(b); return b;
+      });
+      box.scrollLeft = 0; box.scrollTop = V.listTop || 0; bar(); pump();
+    }
+    function thumbFail(t){ if(t.querySelector(".tfail")) return; const m = document.createElement("div"); m.className = "tfail"; m.textContent = "小さな絵を描けませんでした（押すと開きます）"; t.appendChild(m); }
+    /* 1ページだけを出す */
+    function showOne(n){
+      if(!V.doc) return;
+      if(V.mode === "list") V.listTop = box.scrollTop;
+      stopDraw(); clearOne(); V.mode = "one"; V.cards = [];
+      V.page = Math.max(1, Math.min(V.pages, n)); V.zoom = 1;
+      host.innerHTML = ""; host.className = "one"; host.style.transform = "";
+      V.el = document.createElement("div"); V.el.className = "pg"; V.el.dataset.n = V.page; host.appendChild(V.el);
+      fitPage(); layout(); box.scrollLeft = 0; box.scrollTop = 0; bar(); pump();
+    }
     function bar(){
-      $("pdfPage").textContent = V.pages ? V.page + "/" + V.pages : "";
-      $("pdfPrev").hidden = $("pdfNext").hidden = V.pages <= 1;
+      const one = V.mode === "one" && V.doc, many = V.pages > 1;
+      $("pdfHint").textContent = V.mode === "list" && V.doc ? "見たいページを押してください（" + V.pages + "ページ）" : "";
+      $("pdfHint").hidden = !(V.mode === "list" && V.doc);
+      $("pdfList").hidden = !(one && many);
+      $("pdfPage").textContent = one ? V.page + "/" + V.pages : "";
+      $("pdfPrev").hidden = $("pdfNext").hidden = !(one && many);
       $("pdfPrev").disabled = V.page <= 1; $("pdfNext").disabled = V.page >= V.pages;
+      $("pdfFit").hidden = !one;
     }
     const scaleNow = ()=>V.fit * V.zoom;
-    function fitWidth(){ const mw = Math.max(1, ...V.sizes.map(z=>z.w)); V.fit = Math.max(0.05, (box.clientWidth - 16) / mw); }
+    /* ページ全体が画面に入る大きさ */
+    function fitPage(){ const z = V.sizes[V.page - 1]; V.fit = Math.max(0.05, Math.min((box.clientWidth - 16) / z.w, (box.clientHeight - 16) / z.h)); }
     function layout(){
-      const L = scaleNow(); let mw = 0;
-      V.els.forEach((d, i)=>{ const w = Math.floor(V.sizes[i].w * L), h = Math.floor(V.sizes[i].h * L); d.style.width = w + "px"; d.style.height = h + "px"; mw = Math.max(mw, w); });
-      host.style.width = Math.max(box.clientWidth, mw + 16) + "px";
+      if(V.mode !== "one" || !V.el) return;
+      const z = V.sizes[V.page - 1], L = scaleNow(), w = Math.floor(z.w * L), h = Math.floor(z.h * L);
+      V.el.style.width = w + "px"; V.el.style.height = h + "px";
+      host.style.width = Math.max(box.clientWidth, w + 16) + "px"; host.style.height = Math.max(box.clientHeight, h + 16) + "px";
     }
-    /* いま見えているページ（画面のまん中にあるページ）の番号。いちばん下までスクロールしたら最後のページ */
-    function pageAtCenter(){
-      if(box.scrollHeight > box.clientHeight + 4 && box.scrollTop + box.clientHeight >= box.scrollHeight - 4) return V.pages;
-      const y = box.scrollTop + box.clientHeight / 2; let n = 1;
-      V.els.forEach((d, i)=>{ if(d.offsetTop <= y) n = i + 1; });
-      return n;
-    }
-    /* 画面に見えているページ（extra：上下に足す画面の割合） */
-    function visible(extra){
-      const top = box.scrollTop - box.clientHeight * extra, bot = box.scrollTop + box.clientHeight * (1 + extra), out = [];
-      V.els.forEach((d, i)=>{ if(d.offsetTop + d.offsetHeight > top && d.offsetTop < bot) out.push(i); });
+    /* 一覧で見えている小さな絵から先に描く */
+    function visibleCards(){
+      const top = box.scrollTop - box.clientHeight * 0.5, bot = box.scrollTop + box.clientHeight * 1.5, out = [];
+      V.cards.forEach((b, i)=>{ if(b.offsetTop + b.offsetHeight > top && b.offsetTop < bot) out.push(i); });
       return out;
     }
-    /* 見えているページから近い順 */
-    function byDistance(list){
-      const c = box.scrollTop + box.clientHeight / 2;
-      return list.slice().sort((a, b)=>Math.abs(V.els[a].offsetTop + V.els[a].offsetHeight / 2 - c) - Math.abs(V.els[b].offsetTop + V.els[b].offsetHeight / 2 - c));
-    }
     function schedule(){ clearTimeout(V.timer); V.timer = setTimeout(pump, 120); }
-    /* 次に描くもの：①見えているページの base ②大きくしている時は見えているページの detail ③残りのページの base（近い順） */
+    /* 次に描くもの。一覧：小さな絵（見えている所から）　1ページ：①ふつうの大きさ ②大きくしている時は細かい絵 */
     function nextJob(){
-      const vis = byDistance(visible(0.25));
-      const failed = i => V.fail.has(i);
-      for(const i of vis) if(!V.base.has(i) && !failed(i)) return { i, kind:"base" };
-      if(V.zoom > 1.01){ const L = scaleNow(); for(const i of vis){ if(failed(i)) continue; const c = V.detail.get(i); if(!c || c.dataset.scale !== String(L)) return { i, kind:"detail", L }; } }
-      for(const i of byDistance(V.els.map((d, i)=>i))) if(!V.base.has(i) && !failed(i)) return { i, kind:"base" };
+      if(V.mode === "list"){
+        const order = visibleCards().concat(V.cards.map((b, i)=>i));
+        for(const i of order){
+          if(V.thumbs.has(i) || V.tfail.has(i)) continue;
+          const tw = Math.max(60, V.cards[i].querySelector(".tbox").clientWidth || 150);
+          return { kind:"thumb", i, n:i + 1, L:tw / V.sizes[i].w, pxCap:2, maxPx:6e5 };
+        }
+        return null;
+      }
+      if(!V.el) return null;
+      if(!V.base && !V.fail) return { kind:"base", n:V.page, L:V.fit, pxCap:2.5, maxPx:8e6 };
+      if(V.zoom > 1.01 && !V.dfail){ const L = scaleNow(); if(!V.detail || V.detail.dataset.scale !== String(L)) return { kind:"detail", n:V.page, L, pxCap:3, maxPx:10e6 }; }
       return null;
-    }
-    /* 大きくしていない時・見えなくなったページの detail は消す */
-    function dropDetails(){
-      const keep = V.zoom > 1.01 ? new Set(visible(0.5)) : new Set();
-      for(const [i, c] of V.detail){ if(!keep.has(i) || c.dataset.scale !== String(scaleNow())){ if(!keep.has(i)){ freeCanvas(c); V.detail.delete(i); } } }
     }
     async function pump(){
       if(!V.doc) return;
@@ -1245,47 +1280,45 @@ const firebaseConfig = {
       V.busy = true;
       try{
         for(;;){
-          V.again = false; dropDetails();
+          V.again = false;
+          if(V.detail && V.zoom <= 1.01){ freeCanvas(V.detail); V.detail = null; }
           const job = nextJob(); if(!job) break;
           const seq = V.seq;
           const ok = await drawSafe(job, seq);
-          if(seq !== V.seq || !V.doc) break;
-          if(!ok) break;
+          if(seq !== V.seq || !V.doc || !ok) break;
         }
       }finally{ V.busy = false; }
       if(V.again && V.doc) pump();
     }
-    /* 1枚描く（2026-12-24 直し）：あるページが描けなくても、ほかのページは描く。描けなかったページには理由を出す（白いままにしない）。
-       スマホの記憶が足りない時は、細かさを下げてもう一度描く */
     async function drawSafe(job, seq){
       for(let tries = 0; tries < 3; tries++){
         try{ return await draw(job, seq, tries); }
         catch(e){
           if(seq !== V.seq || !V.doc) return false;
-          const mem = e && e.code === "mem";
-          if(mem && tries < 2) continue;
-          if(job.kind === "detail"){ V.fail.set(job.i, e); return true; }   // 細かい絵が描けない時は、ふつうの絵のまま見せる
-          V.fail.set(job.i, e); showFail(job.i, e); return true;
+          if(e && e.code === "mem" && tries < 2) continue;
+          if(job.kind === "thumb"){ V.tfail.set(job.i, e); const b = V.cards[job.i]; if(b) thumbFail(b.querySelector(".tbox")); }
+          else if(job.kind === "detail") V.dfail = e;   // 細かい絵が描けない時は、ふつうの絵のまま見せる
+          else{ V.fail = e; showFail(e); }
+          return true;
         }
       }
       return true;
     }
-    function showFail(i, e){
-      const d = V.els[i]; if(!d) return;
+    function showFail(e){
+      if(!V.el) return;
       const m = document.createElement("div"); m.className = "pgfail";
       const why = e && e.code === "mem" ? "スマホの記憶が足りません" : String((e && (e.message || e.name || e.code)) || e).slice(0, 80);
       m.textContent = "このページを描けませんでした（" + why + "）。「全体」を押すと、もう一度描きます";
-      d.appendChild(m);
+      V.el.appendChild(m);
     }
-    /* base はふつうの大きさ（画面の細かさは 2.5倍まで）、detail はいまの大きさ（1ページ 10M 画素まで）。tries が増えるたびに細かさを半分に */
+    /* L：ページの大きさの倍率。px：画面の細かさ（pxCap まで）。1枚の画素が maxPx をこえないように。tries が増えるたびに細かさを半分に */
     async function draw(job, seq, tries){
-      const { i, kind } = job, z = V.sizes[i], page = await V.doc.getPage(i + 1);
-      const L = kind === "base" ? V.fit : job.L;
-      let px = window.devicePixelRatio || 1; if(kind === "base") px = Math.min(px, 2.5);
-      const MAXPX = kind === "base" ? Math.min(6e6, 60e6 / Math.max(1, V.pages)) : 10e6, need = z.w * z.h * L * L * px * px;
-      if(need > MAXPX) px = px * Math.sqrt(MAXPX / need);
+      const z = V.sizes[job.n - 1], page = await V.doc.getPage(job.n);
+      if(seq !== V.seq) return false;
+      let px = Math.min(window.devicePixelRatio || 1, job.pxCap);
+      const need = z.w * z.h * job.L * job.L * px * px; if(need > job.maxPx) px = px * Math.sqrt(job.maxPx / need);
       if(tries) px = px / Math.pow(2, tries);
-      const vp = page.getViewport({ scale: L * px }), c = document.createElement("canvas");
+      const vp = page.getViewport({ scale: job.L * px }), c = document.createElement("canvas");
       c.width = Math.max(1, Math.floor(vp.width)); c.height = Math.max(1, Math.floor(vp.height));
       c.style.position = "absolute"; c.style.left = c.style.top = "0";
       const ctx = c.getContext("2d");
@@ -1294,50 +1327,57 @@ const firebaseConfig = {
       try{ await V.task.promise; }
       catch(e){ c.width = c.height = 0; V.task = null; if(seq !== V.seq) return false; throw e; }
       V.task = null;
-      if(seq !== V.seq || !V.els[i]){ c.width = c.height = 0; return false; }
-      if(kind === "base"){ c.dataset.base = "1"; freeCanvas(V.base.get(i)); V.els[i].insertBefore(c, V.els[i].firstChild); V.base.set(i, c); }
-      else{
-        if(L !== scaleNow()){ c.width = c.height = 0; return true; }   // 描いている間に大きさが変わった → 描き直す
-        c.dataset.scale = String(L); freeCanvas(V.detail.get(i)); V.els[i].appendChild(c); V.detail.set(i, c);
+      if(seq !== V.seq){ c.width = c.height = 0; return false; }
+      if(job.kind === "thumb"){
+        V.thumbs.set(job.i, c); const b = V.cards[job.i]; if(b) b.querySelector(".tbox").appendChild(c);
+      }else if(job.kind === "base"){
+        if(!V.el){ c.width = c.height = 0; return false; }
+        c.dataset.base = "1"; freeCanvas(V.base); V.el.insertBefore(c, V.el.firstChild); V.base = c;
+      }else{
+        if(!V.el){ c.width = c.height = 0; return false; }
+        if(job.L !== scaleNow()){ c.width = c.height = 0; return true; }   // 描いている間に大きさが変わった → 描き直す
+        c.dataset.scale = String(job.L); freeCanvas(V.detail); V.el.appendChild(c); V.detail = c;
       }
       return true;
     }
     /* 大きさを変える。cx, cy（画面の中の点）の所がずれないようにする */
     function zoomTo(z, cx, cy){
-      if(!V.doc) return;
+      if(!V.doc || V.mode !== "one" || !V.el) return;
       z = Math.max(1, Math.min(8, z));
       if(cx == null){ cx = box.clientWidth / 2; cy = box.clientHeight / 2; }
-      const fx = (box.scrollLeft + cx) / Math.max(1, host.offsetWidth), fy = (box.scrollTop + cy) / Math.max(1, host.offsetHeight);
+      const e = V.el, fx = (box.scrollLeft + cx - e.offsetLeft) / Math.max(1, e.offsetWidth), fy = (box.scrollTop + cy - e.offsetTop) / Math.max(1, e.offsetHeight);
       V.zoom = z; layout();
-      box.scrollLeft = fx * host.offsetWidth - cx; box.scrollTop = fy * host.offsetHeight - cy;
-      V.page = pageAtCenter(); bar(); schedule();
+      box.scrollLeft = fx * e.offsetWidth + e.offsetLeft - cx; box.scrollTop = fy * e.offsetHeight + e.offsetTop - cy;
+      schedule();
     }
-    function goPage(n){
-      if(!V.doc) return;
-      n = Math.max(1, Math.min(V.pages, n)); const d = V.els[n - 1];
-      box.scrollTop = Math.max(0, d.offsetTop - 8); V.page = n; bar(); schedule();
-    }
-    box.addEventListener("scroll", ()=>{ if(!V.doc) return; const n = pageAtCenter(); if(n !== V.page){ V.page = n; bar(); } schedule(); }, { passive:true });
+    function goPage(n){ if(!V.doc || V.mode !== "one") return; n = Math.max(1, Math.min(V.pages, n)); if(n !== V.page) showOne(n); }
+    box.addEventListener("scroll", ()=>{ if(V.doc) schedule(); }, { passive:true });
     window.addEventListener("resize", ()=>{
       if(!V.doc || $("pdfView").hidden) return;
-      const n = V.page, f0 = V.fit; fitWidth(); layout();
-      if(Math.abs(V.fit - f0) > 0.001){ for(const c of V.base.values()) freeCanvas(c); V.base.clear(); }   // 画面の向きが変わったら、ふつうの大きさの絵を描き直す
-      goPage(n);
+      if(V.mode === "one"){ const f0 = V.fit; fitPage(); if(Math.abs(V.fit - f0) > 0.001) showOne(V.page); }   // 画面の向きが変わったら描き直す
+      else schedule();
     });
     $("pdfClose").onclick = close;
+    $("pdfList").onclick = showList;
     $("pdfPrev").onclick = ()=>goPage(V.page - 1);
     $("pdfNext").onclick = ()=>goPage(V.page + 1);
-    $("pdfIn").onclick = ()=>zoomTo(V.zoom * 1.5);
-    $("pdfOut").onclick = ()=>zoomTo(V.zoom / 1.5);
     $("pdfFit").onclick = ()=>{
-      if(!V.doc) return; const n = V.page;
-      V.fail.clear(); host.querySelectorAll(".pgfail").forEach(m=>m.remove());   // 描けなかったページも、もう一度描く
-      V.zoom = 1; layout(); box.scrollLeft = 0; goPage(n);
+      if(!V.doc || V.mode !== "one") return;
+      if(V.fail){ showOne(V.page); return; }   // 描けなかったページも、もう一度描く
+      V.zoom = 1; V.dfail = null; layout(); box.scrollLeft = 0; box.scrollTop = 0; schedule();
     };
-    /* 指1本：ふつうにスクロール。2本：図面だけ広げる・縮める */
-    pinchable(box, host, ()=>V.zoom, (z, cx, cy)=>zoomTo(z, cx, cy));
-    box.addEventListener("dblclick", e=>{ const r = box.getBoundingClientRect(); zoomTo(V.zoom >= 2 ? 1 : V.zoom * 2, e.clientX - r.left, e.clientY - r.top); });
-    return { open, close, get state(){ return { page:V.page, pages:V.pages, zoom:V.zoom, loaded:!!V.doc, base:V.base.size, detail:V.detail.size, rendered:V.base.size, cached:FILES.size }; } };
+    /* 指1本：動かす。2本：1ページの時だけ図面を広げる・縮める */
+    pinchable(box, host, ()=>V.zoom, (z, cx, cy)=>zoomTo(z, cx, cy), ()=>V.mode === "one" && !!V.el);
+    box.addEventListener("dblclick", e=>{ if(V.mode !== "one") return; const r = box.getBoundingClientRect(); zoomTo(V.zoom >= 2 ? 1 : 2.5, e.clientX - r.left, e.clientY - r.top); });
+    /* 大きくしていない時に横に払う：となりのページへ */
+    let SW = null;
+    box.addEventListener("touchstart", e=>{ SW = (e.touches.length === 1 && V.mode === "one" && V.zoom <= 1.01) ? { x:e.touches[0].clientX, y:e.touches[0].clientY } : null; }, { passive:true });
+    box.addEventListener("touchend", e=>{
+      if(!SW || e.touches.length) { if(!e.touches.length) SW = null; return; }
+      const t = e.changedTouches[0], dx = t.clientX - SW.x, dy = t.clientY - SW.y; SW = null;
+      if(V.mode === "one" && V.zoom <= 1.01 && Math.abs(dx) > 60 && Math.abs(dy) < 50) goPage(V.page + (dx < 0 ? 1 : -1));
+    });
+    return { open, close, showList, showOne, get state(){ return { mode:V.mode, page:V.page, pages:V.pages, zoom:V.zoom, loaded:!!V.doc, thumbs:V.thumbs.size, base:V.base ? 1 : 0, detail:V.detail ? 1 : 0, cached:FILES.size }; } };
   })();
   window.__pdf = PDF;
 
