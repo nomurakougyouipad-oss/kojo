@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -81,9 +81,15 @@
   .full .fbar button{font-size:17px; font-weight:800; padding:9px 13px; border-radius:10px; border:2px solid #fff; background:transparent; color:#fff; font-family:inherit}
   .full .fbar button.close{background:#fff; color:var(--dark); flex:none}
   .full .fbar #pdfPage{font-size:15px; font-weight:700; min-width:3.5em; text-align:center}
-  .full .fbox{flex:1; overflow:auto; touch-action:none; position:relative; background:#555}
-  .full .fbox canvas{display:block; margin:8px auto; background:#fff}
-  .full .fbox img{display:block; max-width:100%; max-height:100%; margin:auto; position:absolute; inset:0}
+  /* 画面ぜんたいは指で拡大しない（2026-12-24。拡大したまま固まるのを防ぐ）。図面と写真は、その中だけ2本指で拡大する */
+  *{touch-action:pan-x pan-y}
+  .full .fbox{flex:1; overflow:auto; touch-action:pan-x pan-y; position:relative; background:#555; -webkit-overflow-scrolling:touch; overscroll-behavior:contain}
+  /* 図面：全部のページを縦にならべてスクロールで見る */
+  #pdfPages{padding:8px 0; transform-origin:0 0}
+  #pdfPages .pg{margin:0 auto 8px; background:#fff; position:relative; overflow:hidden}
+  #pdfPages .pg canvas{display:block; width:100%; height:100%}
+  #phHost{display:flex; align-items:center; justify-content:center; min-width:100%; min-height:100%; transform-origin:0 0}
+  #phHost img{display:block; flex:none; max-width:none}
   .full .fmsg{color:#fff; font-size:18px; font-weight:700; text-align:center; padding:30px 16px}
   /* 製作依頼 */
   .kinds{display:flex; flex-wrap:wrap; gap:8px} .kinds button{padding:11px 16px; border-radius:12px; border:2px solid var(--line); background:#fff; font-size:18px; font-weight:800; color:#444; font-family:inherit}
@@ -237,12 +243,12 @@
     <div class="frow"><button id="pdfPrev">◀</button><span id="pdfPage"></span><button id="pdfNext">▶</button><span class="sp"></span>
       <button id="pdfOut">－</button><button id="pdfIn">＋</button><button id="pdfFit">全体</button></div>
   </div>
-  <div class="fbox" id="pdfBox"><canvas id="pdfCanvas" hidden></canvas><div class="fmsg" id="pdfMsg" hidden></div></div>
+  <div class="fbox" id="pdfBox"><div id="pdfPages"></div><div class="fmsg" id="pdfMsg" hidden></div></div>
 </div>
 <!-- 写真を大きく見る -->
 <div class="full" id="phView" hidden>
   <div class="fbar"><div class="frow"><b id="phTitle"></b><button class="close" id="phClose">閉じる</button></div></div>
-  <div class="fbox" style="touch-action:auto"><img id="phImg" alt=""></div>
+  <div class="fbox" id="phBox"><div id="phHost"><img id="phImg" alt=""></div></div>
 </div>
 
 <input type="file" id="fCam" accept="image/*" capture="environment" hidden>
@@ -282,6 +288,31 @@ const firebaseConfig = {
   /* スマホが読めるのは「今の仕事」だけ（Rules v2.0）：取り消していない品で、未完了か完成から60日以内。
      問い合わせは Rules の条件の中に入れる（時計のずれを見て58日）。件数が多い時のために上限と「もっと見る」 */
   const WAIT_DAYS = 58, PAGE = 30, CAP_OPEN = 500, CAP_RECENT = 300;
+
+  /* 画面ぜんたいを指で拡大しない（2026-12-24）。iPhone は「拡大しない」の設定を聞かないことがあるので、2本指の動きをここで止める。
+     図面と写真は pinchable で、その中だけ大きくする */
+  document.addEventListener("gesturestart", e=>e.preventDefault(), { passive:false });
+  document.addEventListener("touchmove", e=>{ if(e.touches.length > 1) e.preventDefault(); }, { passive:false });
+  /* 2本指で広げる・縮める：動かしている間は見た目だけ大きくして、指を離したら getZoom()×倍率 で apply(倍率, 指のまん中の x, y) */
+  function pinchable(box, host, getZoom, apply){
+    let P = null;
+    const dist = (a, b)=>Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    box.addEventListener("touchstart", e=>{
+      if(e.touches.length !== 2) return;
+      e.preventDefault();
+      const a = e.touches[0], b = e.touches[1], r = box.getBoundingClientRect();
+      P = { d0:Math.max(1, dist(a, b)), z0:getZoom(), cx:(a.clientX + b.clientX) / 2 - r.left, cy:(a.clientY + b.clientY) / 2 - r.top, s:1 };
+      host.style.transformOrigin = (box.scrollLeft + P.cx) + "px " + (box.scrollTop + P.cy) + "px";
+    }, { passive:false });
+    box.addEventListener("touchmove", e=>{
+      if(!P || e.touches.length !== 2) return;
+      e.preventDefault();
+      P.s = Math.max(1 / P.z0, Math.min(8 / P.z0, dist(e.touches[0], e.touches[1]) / P.d0));
+      host.style.transform = "scale(" + P.s + ")";
+    }, { passive:false });
+    const end = e=>{ if(!P || e.touches.length >= 2) return; const p = P; P = null; host.style.transform = ""; if(Math.abs(p.s - 1) > 0.02) apply(p.z0 * p.s, p.cx, p.cy); };
+    box.addEventListener("touchend", end); box.addEventListener("touchcancel", end);
+  }
   const LIMIT = { progress:5, done:5, question:3 };
   const KIND = { progress:"途中", done:"完成", question:"質問" };
   const RID_RE = /^[A-Za-z0-9]{28}$/;
@@ -597,8 +628,32 @@ const firebaseConfig = {
       try{ img.src = await fileUrl(img.dataset.src); img.removeAttribute("data-src"); }catch(e){ img.alt = "×"; }
     });
   }
+  /* 写真を大きく見る：画面に合わせて出し、2本指で広げる（1〜8倍）。2回たたくと2.5倍と元の大きさを切りかえ */
+  const PH = { zoom:1, fit:1 };
+  function phLayout(){
+    const img = $("phImg"), bx = $("phBox"), w = img.naturalWidth, h = img.naturalHeight;
+    if(!w || !h) return;
+    const iw = Math.round(w * PH.fit * PH.zoom), ih = Math.round(h * PH.fit * PH.zoom);
+    img.style.width = iw + "px"; img.style.height = ih + "px";
+    $("phHost").style.width = Math.max(bx.clientWidth, iw) + "px"; $("phHost").style.height = Math.max(bx.clientHeight, ih) + "px";
+  }
+  function phZoom(z, cx, cy){
+    const bx = $("phBox"), hs = $("phHost");
+    z = Math.max(1, Math.min(8, z));
+    if(cx == null){ cx = bx.clientWidth / 2; cy = bx.clientHeight / 2; }
+    const fx = (bx.scrollLeft + cx) / Math.max(1, hs.offsetWidth), fy = (bx.scrollTop + cy) / Math.max(1, hs.offsetHeight);
+    PH.zoom = z; phLayout();
+    bx.scrollLeft = fx * hs.offsetWidth - cx; bx.scrollTop = fy * hs.offsetHeight - cy;
+  }
+  $("phImg").addEventListener("load", ()=>{
+    const img = $("phImg"), bx = $("phBox");
+    PH.fit = Math.min(bx.clientWidth / img.naturalWidth, bx.clientHeight / img.naturalHeight, 1); PH.zoom = 1; phLayout(); bx.scrollLeft = 0; bx.scrollTop = 0;
+  });
+  pinchable($("phBox"), $("phHost"), ()=>PH.zoom, (z, cx, cy)=>phZoom(z, cx, cy));
+  $("phBox").addEventListener("dblclick", e=>{ const r = $("phBox").getBoundingClientRect(); phZoom(PH.zoom >= 2 ? 1 : 2.5, e.clientX - r.left, e.clientY - r.top); });
   async function showPhoto(path, cap){
-    $("phTitle").textContent = cap || ""; $("phImg").removeAttribute("src"); $("phView").hidden = false;
+    $("phTitle").textContent = cap || ""; $("phImg").removeAttribute("src"); $("phImg").style.width = $("phImg").style.height = "";
+    PH.zoom = 1; $("phView").hidden = false;
     try{ $("phImg").src = await fileUrl(path); }catch(e){ $("phTitle").textContent = "写真を読み込めませんでした"; }
   }
   $("phClose").onclick = ()=>{ $("phView").hidden = true; };
@@ -1057,7 +1112,7 @@ const firebaseConfig = {
     const LIB = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/legacy/build/";
     const SHA = { "pdf.min.mjs":"bccc24ea711db8e44503629519904a5292d73b9daaa214bbe7cdcc282b0f4259",
                   "pdf.worker.min.mjs":"145d2dd3ab0c86151011dba95acfa2d5336e2accd59388ea43dbee0efddaaec6" };
-    const V = { doc:null, page:1, pages:0, zoom:1, fit:1, task:null, pointers:new Map(), pinch:null, seq:0 };
+    const V = { doc:null, page:1, pages:0, zoom:1, fit:1, sizes:[], els:[], rendered:new Map(), tasks:new Map(), seq:0, timer:0 };
     async function fetchChecked(name){
       let b;
       try{ const r = await fetch(LIB + name, { mode:"cors" }); if(!r.ok) throw 0; b = await r.arrayBuffer(); }catch(e){ throw { code:"pdfjs-load" }; }
@@ -1095,84 +1150,115 @@ const firebaseConfig = {
       return "図面を読み込めません（" + (c || e) + "）";
     }
     function msg(t){ $("pdfMsg").textContent = t || ""; $("pdfMsg").hidden = !t; }
+    /* 2026-12-24：全部のページを縦にならべて、指でスクロールして見る。2本指で広げると図面だけが大きくなる（画面ぜんたいは拡大しない）。
+       ページは見えているあたりだけ絵にして、遠くのページの絵は消す（スマホの記憶が足りなくならないように） */
+    const box = $("pdfBox"), host = $("pdfPages");
     async function open(path, title){
       const seq = ++V.seq;
       $("pdfTitle").textContent = title || "図面"; $("pdfView").hidden = false;
-      $("pdfCanvas").hidden = true; V.doc = null; V.pages = 0; V.page = 1; V.zoom = 1; bar();
+      clearPages(); V.doc = null; V.pages = 0; V.page = 1; V.zoom = 1; bar();
       msg("図面を読み込んでいます…");
       try{
         const [lib, bytes] = await Promise.all([loadLib(), bytesOf(path)]);
         if(seq !== V.seq) return;
         let doc; try{ doc = await lib.getDocument({ data:bytes, isEvalSupported:false, enableXfa:false }).promise; }catch(e){ throw { code:"bad-pdf" }; }
         if(seq !== V.seq){ try{ doc.destroy(); }catch(e){} return; }
-        V.doc = doc; V.pages = doc.numPages; V.page = 1; msg(""); $("pdfCanvas").hidden = false;
-        await render(true);
+        const sizes = [];
+        for(let n = 1; n <= doc.numPages; n++){ const pg = await doc.getPage(n), vp = pg.getViewport({ scale:1 }); sizes.push({ w:vp.width, h:vp.height }); if(seq !== V.seq){ try{ doc.destroy(); }catch(e){} return; } }
+        V.doc = doc; V.pages = doc.numPages; V.page = 1; V.sizes = sizes; msg("");
+        V.els = sizes.map((z, i)=>{ const d = document.createElement("div"); d.className = "pg"; d.dataset.n = i + 1; host.appendChild(d); return d; });
+        fitWidth(); layout(); box.scrollTop = 0; box.scrollLeft = 0; bar(); await renderVisible();
       }catch(e){ if(seq === V.seq) msg(errText(e)); }
     }
+    function clearPages(){
+      for(const t of V.tasks.values()){ try{ t.cancel(); }catch(e){} } V.tasks.clear();
+      for(const c of V.rendered.values()){ c.width = c.height = 0; } V.rendered.clear();
+      host.innerHTML = ""; host.style.width = ""; host.style.transform = ""; V.els = []; V.sizes = [];
+    }
     function close(){
-      V.seq++; if(V.task){ try{ V.task.cancel(); }catch(e){} V.task = null; }
+      V.seq++; clearTimeout(V.timer); clearPages();
       if(V.doc){ try{ V.doc.destroy(); }catch(e){} V.doc = null; }
-      const cv = $("pdfCanvas"); cv.width = cv.height = 0; $("pdfView").hidden = true;
+      $("pdfView").hidden = true;
     }
     function bar(){
       $("pdfPage").textContent = V.pages ? V.page + "/" + V.pages : "";
       $("pdfPrev").hidden = $("pdfNext").hidden = V.pages <= 1;
       $("pdfPrev").disabled = V.page <= 1; $("pdfNext").disabled = V.page >= V.pages;
     }
-    async function render(resetFit, keep){
-      if(!V.doc) return;
-      const page = await V.doc.getPage(V.page), box = $("pdfBox"), base = page.getViewport({ scale:1 });
-      if(resetFit){ V.fit = Math.max(0.05, Math.min((box.clientWidth - 16) / base.width, (box.clientHeight - 16) / base.height)); V.zoom = 1; }
-      const css = V.fit * V.zoom;
-      let px = window.devicePixelRatio || 1;
-      const MAXPX = 16e6, need = base.width * base.height * css * css * px * px;   // スマホの記憶が足りなくならないように
-      if(need > MAXPX) px = px * Math.sqrt(MAXPX / need);
-      const vp = page.getViewport({ scale: css * px }), cv = $("pdfCanvas"), w = Math.floor(vp.width), h = Math.floor(vp.height);
-      const tmp = document.createElement("canvas"); tmp.width = w; tmp.height = h;
-      if(V.task){ try{ V.task.cancel(); }catch(e){} }
-      V.task = page.render({ canvas:tmp, canvasContext:tmp.getContext("2d"), viewport:vp });
-      try{ await V.task.promise; }catch(e){ return; }
-      V.task = null; cv.width = w; cv.height = h; cv.getContext("2d").drawImage(tmp, 0, 0);
-      cv.style.width = Math.floor(base.width * css) + "px"; cv.style.height = Math.floor(base.height * css) + "px"; cv.style.transform = "";
-      if(keep){ box.scrollLeft = keep.x * cv.clientWidth - keep.cx; box.scrollTop = keep.y * cv.clientHeight - keep.cy; }
-      bar();
+    const scaleNow = ()=>V.fit * V.zoom;
+    function fitWidth(){ const mw = Math.max(1, ...V.sizes.map(z=>z.w)); V.fit = Math.max(0.05, (box.clientWidth - 16) / mw); }
+    function layout(){
+      const L = scaleNow(); let mw = 0;
+      V.els.forEach((d, i)=>{ const w = Math.floor(V.sizes[i].w * L), h = Math.floor(V.sizes[i].h * L); d.style.width = w + "px"; d.style.height = h + "px"; mw = Math.max(mw, w); });
+      host.style.width = Math.max(box.clientWidth, mw + 16) + "px";
     }
+    /* いま見えているページ（画面のまん中にあるページ）の番号 */
+    function pageAtCenter(){
+      /* いちばん下までスクロールしたら最後のページ（最後のページが画面より短いと、まん中に来ないため） */
+      if(box.scrollHeight > box.clientHeight + 4 && box.scrollTop + box.clientHeight >= box.scrollHeight - 4) return V.pages;
+      const y = box.scrollTop + box.clientHeight / 2; let n = 1;
+      V.els.forEach((d, i)=>{ if(d.offsetTop <= y) n = i + 1; });
+      return n;
+    }
+    /* 見えているあたり（上下に画面の半分ずつ足した所）のページだけ絵にする */
+    function wantPages(){
+      const top = box.scrollTop - box.clientHeight / 2, bot = box.scrollTop + box.clientHeight * 1.5, out = [];
+      V.els.forEach((d, i)=>{ if(d.offsetTop + d.offsetHeight > top && d.offsetTop < bot) out.push(i); });
+      return out;
+    }
+    function schedule(){ clearTimeout(V.timer); V.timer = setTimeout(renderVisible, 150); }
+    async function renderVisible(){
+      if(!V.doc) return;
+      const seq = V.seq, L = scaleNow(), want = new Set(wantPages());
+      for(const [i, c] of V.rendered){ if(!want.has(i)){ c.width = c.height = 0; c.remove(); V.rendered.delete(i); } }
+      for(const i of want){
+        const cur = V.rendered.get(i); if(cur && cur.dataset.scale === String(L)) continue;
+        await renderPage(i, L, seq); if(seq !== V.seq || L !== scaleNow()) return;
+      }
+    }
+    async function renderPage(i, L, seq){
+      const page = await V.doc.getPage(i + 1), z = V.sizes[i];
+      let px = window.devicePixelRatio || 1;
+      const MAXPX = 10e6, need = z.w * z.h * L * L * px * px;   // 1ページの絵の大きさの上限（スマホの記憶が足りなくならないように）
+      if(need > MAXPX) px = px * Math.sqrt(MAXPX / need);
+      const vp = page.getViewport({ scale: L * px }), c = document.createElement("canvas");
+      c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+      const old = V.tasks.get(i); if(old){ try{ old.cancel(); }catch(e){} }
+      const task = page.render({ canvas:c, canvasContext:c.getContext("2d"), viewport:vp }); V.tasks.set(i, task);
+      try{ await task.promise; }catch(e){ c.width = c.height = 0; return; }
+      finally{ if(V.tasks.get(i) === task) V.tasks.delete(i); }
+      if(seq !== V.seq || L !== scaleNow() || !V.els[i]){ c.width = c.height = 0; return; }
+      c.dataset.scale = String(L);
+      const prev = V.rendered.get(i); if(prev){ prev.width = prev.height = 0; prev.remove(); }
+      V.els[i].appendChild(c); V.rendered.set(i, c);
+    }
+    /* 大きさを変える。cx, cy（画面の中の点）の所がずれないようにする */
     function zoomTo(z, cx, cy){
       if(!V.doc) return;
-      const box = $("pdfBox"), cv = $("pdfCanvas");
       z = Math.max(1, Math.min(8, z));
       if(cx == null){ cx = box.clientWidth / 2; cy = box.clientHeight / 2; }
-      const keep = { x:(box.scrollLeft + cx) / Math.max(1, cv.clientWidth), y:(box.scrollTop + cy) / Math.max(1, cv.clientHeight), cx, cy };
-      V.zoom = z; render(false, keep);
+      const fx = (box.scrollLeft + cx) / Math.max(1, host.offsetWidth), fy = (box.scrollTop + cy) / Math.max(1, host.offsetHeight);
+      V.zoom = z; layout();
+      box.scrollLeft = fx * host.offsetWidth - cx; box.scrollTop = fy * host.offsetHeight - cy;
+      V.page = pageAtCenter(); bar(); schedule();
     }
+    function goPage(n){
+      if(!V.doc) return;
+      n = Math.max(1, Math.min(V.pages, n)); const d = V.els[n - 1];
+      box.scrollTop = Math.max(0, d.offsetTop - 8); V.page = n; bar(); schedule();
+    }
+    box.addEventListener("scroll", ()=>{ if(!V.doc) return; const n = pageAtCenter(); if(n !== V.page){ V.page = n; bar(); } schedule(); }, { passive:true });
+    window.addEventListener("resize", ()=>{ if(!V.doc || $("pdfView").hidden) return; const n = V.page; fitWidth(); layout(); goPage(n); });
     $("pdfClose").onclick = close;
-    $("pdfPrev").onclick = ()=>{ if(V.page > 1){ V.page--; render(true); } };
-    $("pdfNext").onclick = ()=>{ if(V.page < V.pages){ V.page++; render(true); } };
+    $("pdfPrev").onclick = ()=>goPage(V.page - 1);
+    $("pdfNext").onclick = ()=>goPage(V.page + 1);
     $("pdfIn").onclick = ()=>zoomTo(V.zoom * 1.5);
     $("pdfOut").onclick = ()=>zoomTo(V.zoom / 1.5);
-    $("pdfFit").onclick = ()=>render(true);
-    /* 指1本で動かす、2本で広げる・縮める */
-    const box = $("pdfBox"), cv = $("pdfCanvas");
-    box.addEventListener("pointerdown", e=>{
-      try{ box.setPointerCapture(e.pointerId); }catch(x){}
-      V.pointers.set(e.pointerId, { x:e.clientX, y:e.clientY });
-      if(V.pointers.size === 2){ const [a, b] = [...V.pointers.values()], r = box.getBoundingClientRect();
-        V.pinch = { d0:Math.max(1, Math.hypot(a.x-b.x, a.y-b.y)), z0:V.zoom, cx:(a.x+b.x)/2 - r.left, cy:(a.y+b.y)/2 - r.top, s:1 }; }
-    });
-    box.addEventListener("pointermove", e=>{
-      const p = V.pointers.get(e.pointerId); if(!p) return;
-      const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
-      if(V.pinch && V.pointers.size >= 2){ const [a, b] = [...V.pointers.values()];
-        const s = Math.max(1 / V.pinch.z0, Math.min(8 / V.pinch.z0, Math.hypot(a.x-b.x, a.y-b.y) / V.pinch.d0)); V.pinch.s = s;
-        cv.style.transformOrigin = (box.scrollLeft + V.pinch.cx) + "px " + (box.scrollTop + V.pinch.cy) + "px"; cv.style.transform = "scale(" + s + ")";
-      } else if(V.pointers.size === 1){ box.scrollLeft -= dx; box.scrollTop -= dy; }
-    });
-    const up = e=>{ V.pointers.delete(e.pointerId);
-      if(V.pinch && V.pointers.size < 2){ const pc = V.pinch; V.pinch = null; cv.style.transform = ""; cv.style.transformOrigin = "";
-        if(Math.abs(pc.s - 1) > 0.02) zoomTo(pc.z0 * pc.s, pc.cx, pc.cy); } };
-    box.addEventListener("pointerup", up); box.addEventListener("pointercancel", up);
+    $("pdfFit").onclick = ()=>{ if(!V.doc) return; const n = V.page; V.zoom = 1; layout(); box.scrollLeft = 0; goPage(n); };
+    /* 指1本：ふつうにスクロール。2本：図面だけ広げる・縮める */
+    pinchable(box, host, ()=>V.zoom, (z, cx, cy)=>zoomTo(z, cx, cy));
     box.addEventListener("dblclick", e=>{ const r = box.getBoundingClientRect(); zoomTo(V.zoom >= 2 ? 1 : V.zoom * 2, e.clientX - r.left, e.clientY - r.top); });
-    return { open, close, get state(){ return { page:V.page, pages:V.pages, zoom:V.zoom, loaded:!!V.doc }; } };
+    return { open, close, get state(){ return { page:V.page, pages:V.pages, zoom:V.zoom, loaded:!!V.doc, rendered:V.rendered.size }; } };
   })();
   window.__pdf = PDF;
 
