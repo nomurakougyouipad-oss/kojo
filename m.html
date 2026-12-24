@@ -88,6 +88,7 @@
   #pdfPages{padding:8px 0; transform-origin:0 0}
   #pdfPages .pg{margin:0 auto 8px; background:#fff; position:relative; overflow:hidden}
   #pdfPages .pg canvas{display:block; width:100%; height:100%}
+  #pdfPages .pgfail{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:12px; text-align:center; font-size:15px; font-weight:700; color:#7c2d12; background:#fff7ed}
   #phHost{display:flex; align-items:center; justify-content:center; min-width:100%; min-height:100%; transform-origin:0 0}
   #phHost img{display:block; flex:none; max-width:none}
   .full .fmsg{color:#fff; font-size:18px; font-weight:700; text-align:center; padding:30px 16px}
@@ -161,8 +162,7 @@
     <button class="link" id="iBack" style="align-self:flex-start">← 品の画面にもどる</button>
     <div class="target" id="iTarget"></div>
     <div class="tabs" id="iTabs"><button data-t="progress">途中</button><button data-t="done">完成</button><button data-t="question">質問</button></div>
-    <div class="row"><button class="big light" id="iCam">📷 撮る</button></div>
-    <button class="link" id="iLib" style="align-self:flex-start">アルバムから選ぶ</button>
+    <div class="row"><button class="big light" id="iCam">📷 撮る</button><button class="big light" id="iLib">🖼 アルバム</button></div>
     <div class="th" id="iTh"></div>
     <div class="note" id="iLimit"></div>
     <div class="lab" id="iNoteLab"></div>
@@ -209,8 +209,7 @@
     <div class="lab">いつまでに（なくてもOK）</div><input class="txt" id="rqDue" type="date">
     <div class="lab">くわしく（なくてもOK）</div><textarea id="rqText" maxlength="1000" placeholder="例：寸法は写真の手書きのとおり"></textarea>
     <div class="lab">写真（3枚まで。手書きの絵・現場の写真）</div>
-    <div class="row"><button class="big light" id="rqCam">📷 撮る</button></div>
-    <button class="link" id="rqLib" style="align-self:flex-start">アルバムから選ぶ</button>
+    <div class="row"><button class="big light" id="rqCam">📷 撮る</button><button class="big light" id="rqLib">🖼 アルバム</button></div>
     <div class="th" id="rqTh"></div>
     <button class="big" id="rqSend">製作依頼を送る</button>
     <div class="bar" id="rqBarW" hidden><div id="rqBar"></div></div>
@@ -606,7 +605,7 @@ const firebaseConfig = {
     try{ s = await db.collection("jobs").doc(x.jobKey).collection("kojo_items").doc(x.br).collection("photos").orderBy("at", "desc").limit(30).get(); }
     catch(e){ if(jobKey === key) $("jPhLab").textContent = "写真を読み込めませんでした"; return; }
     if(jobKey !== key) return;
-    const ps = s.docs.map(d=>d.data()).filter(p=>p && typeof p.path === "string");
+    const ps = s.docs.map(d=>d.data()).filter(p=>p && typeof p.path === "string" && !p.hidden);   // 事務所が隠した写真は出さない（2026-12-24）
     $("jPhLab").textContent = ps.length ? "この品の写真（" + ps.length + "枚）" : "この品の写真はまだありません";
     $("jPh").innerHTML = ps.map(p=>`<button class="p" data-ph="${esc(p.path)}" data-cap="${esc(KIND[p.kind]||"")}　${esc(p.name||"")}　${esc(stamp(p.at))}"><img alt="" data-src="${esc(p.path)}"><span class="k">${esc(KIND[p.kind]||"")}</span></button>`).join("");
     fillImgs($("jPh"));
@@ -1112,7 +1111,7 @@ const firebaseConfig = {
     const LIB = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/legacy/build/";
     const SHA = { "pdf.min.mjs":"bccc24ea711db8e44503629519904a5292d73b9daaa214bbe7cdcc282b0f4259",
                   "pdf.worker.min.mjs":"145d2dd3ab0c86151011dba95acfa2d5336e2accd59388ea43dbee0efddaaec6" };
-    const V = { doc:null, page:1, pages:0, zoom:1, fit:1, sizes:[], els:[], base:new Map(), detail:new Map(), seq:0, timer:0, busy:false, again:false, task:null };
+    const V = { doc:null, page:1, pages:0, zoom:1, fit:1, sizes:[], els:[], base:new Map(), detail:new Map(), fail:new Map(), seq:0, timer:0, busy:false, again:false, task:null };
     /* 開いた図面のファイルは、アプリを開いている間だけ覚えておく（同じ図面を開き直す時にダウンロードし直さない。版ごとにファイルが別なので、古い中身を見ることはない）。
        スマホの中には保存しない（スマホを止めたら見られなくなるように）。覚えるのは最後の2つまで */
     const FILES = new Map();
@@ -1184,7 +1183,7 @@ const firebaseConfig = {
     function clearPages(){
       if(V.task){ try{ V.task.cancel(); }catch(e){} V.task = null; }
       for(const c of V.base.values()) freeCanvas(c); V.base.clear();
-      for(const c of V.detail.values()) freeCanvas(c); V.detail.clear();
+      for(const c of V.detail.values()) freeCanvas(c); V.detail.clear(); V.fail.clear();
       host.innerHTML = ""; host.style.width = ""; host.style.transform = ""; V.els = []; V.sizes = [];
     }
     function close(){
@@ -1226,9 +1225,10 @@ const firebaseConfig = {
     /* 次に描くもの：①見えているページの base ②大きくしている時は見えているページの detail ③残りのページの base（近い順） */
     function nextJob(){
       const vis = byDistance(visible(0.25));
-      for(const i of vis) if(!V.base.has(i)) return { i, kind:"base" };
-      if(V.zoom > 1.01){ const L = scaleNow(); for(const i of vis){ const c = V.detail.get(i); if(!c || c.dataset.scale !== String(L)) return { i, kind:"detail", L }; } }
-      for(const i of byDistance(V.els.map((d, i)=>i))) if(!V.base.has(i)) return { i, kind:"base" };
+      const failed = i => V.fail.has(i);
+      for(const i of vis) if(!V.base.has(i) && !failed(i)) return { i, kind:"base" };
+      if(V.zoom > 1.01){ const L = scaleNow(); for(const i of vis){ if(failed(i)) continue; const c = V.detail.get(i); if(!c || c.dataset.scale !== String(L)) return { i, kind:"detail", L }; } }
+      for(const i of byDistance(V.els.map((d, i)=>i))) if(!V.base.has(i) && !failed(i)) return { i, kind:"base" };
       return null;
     }
     /* 大きくしていない時・見えなくなったページの detail は消す */
@@ -1245,25 +1245,51 @@ const firebaseConfig = {
           V.again = false; dropDetails();
           const job = nextJob(); if(!job) break;
           const seq = V.seq;
-          const ok = await draw(job, seq);
+          const ok = await drawSafe(job, seq);
           if(seq !== V.seq || !V.doc) break;
           if(!ok) break;
         }
       }finally{ V.busy = false; }
       if(V.again && V.doc) pump();
     }
-    /* 1枚描く。base はふつうの大きさ（画面の細かさは 2.5倍まで）、detail はいまの大きさ（1ページ 10M 画素まで） */
-    async function draw(job, seq){
+    /* 1枚描く（2026-12-24 直し）：あるページが描けなくても、ほかのページは描く。描けなかったページには理由を出す（白いままにしない）。
+       スマホの記憶が足りない時は、細かさを下げてもう一度描く */
+    async function drawSafe(job, seq){
+      for(let tries = 0; tries < 3; tries++){
+        try{ return await draw(job, seq, tries); }
+        catch(e){
+          if(seq !== V.seq || !V.doc) return false;
+          const mem = e && e.code === "mem";
+          if(mem && tries < 2) continue;
+          if(job.kind === "detail"){ V.fail.set(job.i, e); return true; }   // 細かい絵が描けない時は、ふつうの絵のまま見せる
+          V.fail.set(job.i, e); showFail(job.i, e); return true;
+        }
+      }
+      return true;
+    }
+    function showFail(i, e){
+      const d = V.els[i]; if(!d) return;
+      const m = document.createElement("div"); m.className = "pgfail";
+      const why = e && e.code === "mem" ? "スマホの記憶が足りません" : String((e && (e.message || e.name || e.code)) || e).slice(0, 80);
+      m.textContent = "このページを描けませんでした（" + why + "）。「全体」を押すと、もう一度描きます";
+      d.appendChild(m);
+    }
+    /* base はふつうの大きさ（画面の細かさは 2.5倍まで）、detail はいまの大きさ（1ページ 10M 画素まで）。tries が増えるたびに細かさを半分に */
+    async function draw(job, seq, tries){
       const { i, kind } = job, z = V.sizes[i], page = await V.doc.getPage(i + 1);
       const L = kind === "base" ? V.fit : job.L;
       let px = window.devicePixelRatio || 1; if(kind === "base") px = Math.min(px, 2.5);
       const MAXPX = kind === "base" ? Math.min(6e6, 60e6 / Math.max(1, V.pages)) : 10e6, need = z.w * z.h * L * L * px * px;
       if(need > MAXPX) px = px * Math.sqrt(MAXPX / need);
+      if(tries) px = px / Math.pow(2, tries);
       const vp = page.getViewport({ scale: L * px }), c = document.createElement("canvas");
       c.width = Math.max(1, Math.floor(vp.width)); c.height = Math.max(1, Math.floor(vp.height));
       c.style.position = "absolute"; c.style.left = c.style.top = "0";
-      V.task = page.render({ canvas:c, canvasContext:c.getContext("2d"), viewport:vp });
-      try{ await V.task.promise; }catch(e){ c.width = c.height = 0; V.task = null; return false; }
+      const ctx = c.getContext("2d");
+      if(!ctx){ c.width = c.height = 0; throw { code:"mem" }; }   // iPhone は記憶が足りないと絵の場所をくれない
+      V.task = page.render({ canvas:c, canvasContext:ctx, viewport:vp });
+      try{ await V.task.promise; }
+      catch(e){ c.width = c.height = 0; V.task = null; if(seq !== V.seq) return false; throw e; }
       V.task = null;
       if(seq !== V.seq || !V.els[i]){ c.width = c.height = 0; return false; }
       if(kind === "base"){ c.dataset.base = "1"; freeCanvas(V.base.get(i)); V.els[i].insertBefore(c, V.els[i].firstChild); V.base.set(i, c); }
@@ -1300,7 +1326,11 @@ const firebaseConfig = {
     $("pdfNext").onclick = ()=>goPage(V.page + 1);
     $("pdfIn").onclick = ()=>zoomTo(V.zoom * 1.5);
     $("pdfOut").onclick = ()=>zoomTo(V.zoom / 1.5);
-    $("pdfFit").onclick = ()=>{ if(!V.doc) return; const n = V.page; V.zoom = 1; layout(); box.scrollLeft = 0; goPage(n); };
+    $("pdfFit").onclick = ()=>{
+      if(!V.doc) return; const n = V.page;
+      V.fail.clear(); host.querySelectorAll(".pgfail").forEach(m=>m.remove());   // 描けなかったページも、もう一度描く
+      V.zoom = 1; layout(); box.scrollLeft = 0; goPage(n);
+    };
     /* 指1本：ふつうにスクロール。2本：図面だけ広げる・縮める */
     pinchable(box, host, ()=>V.zoom, (z, cx, cy)=>zoomTo(z, cx, cy));
     box.addEventListener("dblclick", e=>{ const r = box.getBoundingClientRect(); zoomTo(V.zoom >= 2 ? 1 : V.zoom * 2, e.clientX - r.left, e.clientY - r.top); });

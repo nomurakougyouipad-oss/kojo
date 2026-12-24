@@ -485,6 +485,13 @@ body.display{font-size:clamp(20px, min(2.6vw, 3.1vh), 64px)}
 #custText{width:100%; font-family:inherit; font-size:15px; line-height:1.6; padding:8px 10px; border:2px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink)}
 #custSum .bad{color:var(--red)}
 #custSum .ex{margin-left:8px; color:var(--sub)}
+
+/* 事務所：写真を隠す・元にもどす（2026-12-24） */
+.phw{display:inline-flex; flex-direction:column; align-items:stretch; gap:4px}
+.phhide{font:inherit; font-size:13px; font-weight:700; padding:3px 6px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--sub); cursor:pointer}
+.phhide:hover{color:var(--red); border-color:var(--red)}
+.phhid{margin-top:14px; padding-top:10px; border-top:1px dashed var(--line)}
+.phhid summary{cursor:pointer; font-weight:700; color:var(--sub)}
 </style>
 </head>
 <body>
@@ -1966,6 +1973,7 @@ const PHOTO = (()=>{
       s.forEach(d=>{
         const it = d.ref.parent.parent, job = it && it.parent && it.parent.parent; if(!it || !job) return;
         const k = job.id + "|" + it.id, x = d.data({serverTimestamps:"estimate"});
+        if(x.hidden) return;   // 事務所が隠した写真は、枚数・新しい写真の知らせに入れない（2026-12-24）
         const at = x.at && x.at.toDate ? x.at.toDate().getTime() : 0;
         docs.push(Object.assign({}, x, {id:d.id, no:job.id, br:it.id, atMs:at}));
         if(!m[k]) m[k] = {n:0, last:0, progress:0, done:0}; m[k].n++; if(at > m[k].last) m[k].last = at;
@@ -1982,17 +1990,31 @@ const PHOTO = (()=>{
   function onRecent(cb){ recentCbs.push(cb); }
 
   /* 品の写真の窓（途中・完成・質問のタブ。工場・事務所で共通） */
-  let viewUnsub = null, viewTab = "progress", viewData = {progress:[], done:[], question:[]}, viewKey = null, viewOnClose = null;
+  let viewUnsub = null, viewTab = "progress", viewData = {progress:[], done:[], question:[], hidden:[]}, viewKey = null, viewOnClose = null;
+  /* 写真を隠せるのは事務所の人（admin・office）だけ。隠した写真は消えずに残り、「隠した写真」から元にもどせる（2026-12-24） */
+  const canHide = ()=>typeof ME !== "undefined" && ME && ME.roles && (!!ME.roles.admin || !!ME.roles.office);
+  function hideBtn(p, back){
+    if(!canHide() || !p.id) return "";
+    return `<button class="phhide" data-phhide="${esc(p.id)}" data-back="${back ? 1 : ""}">${back ? "元にもどす" : "隠す"}</button>`;
+  }
+  /* 写真の並び（隠す・元にもどすボタンつき） */
+  function thumbsH(photos, back){
+    if(!photos || !photos.length) return "";
+    return '<div class="phs">' + photos.map(p=>`<span class="phw"><button class="ph" data-ph="${esc(p.path)}" title="押すと大きく見られます"><span class="phload">写真</span></button>${hideBtn(p, back)}</span>`).join("") + '</div>';
+  }
   function fmtAt(ms){ return ms ? fmtStamp(new Date(ms).toISOString()) : ""; }
   function renderItemPhotos(){
     const tabs = ["progress","done","question"];
     /* タブの数は写真の枚数（送った回数ではない。一覧の「途中写真 N枚」と同じ数え方） */
     $("phItemTabs").innerHTML = tabs.map(t=>`<button data-pt="${t}" class="${viewTab===t?"on":""}">${KIND[t]}<span class="pn">${viewData[t].reduce((s,g)=>s + (g.photos || []).length, 0)}枚</span></button>`).join("");
     const list = viewData[viewTab];
-    $("phItemList").innerHTML = list.length ? list.map(g=>`<div class="phgrp">
+    const hid = viewTab === "question" ? [] : viewData.hidden.filter(x=>x.kind === viewTab);
+    $("phItemList").innerHTML = (list.length ? list.map(g=>`<div class="phgrp">
         <div class="phgh">${esc(g.name||"")}　${esc(fmtAt(g.at))}${g.note ? '<div class="phgn">' + esc(g.note) + '</div>' : ""}</div>
-        ${thumbs(g.photos)}</div>`).join("")
-      : '<div class="qnone">' + KIND[viewTab] + 'の写真はまだありません</div>';
+        ${viewTab === "question" ? thumbs(g.photos) : thumbsH(g.photos)}</div>`).join("")
+      : '<div class="qnone">' + KIND[viewTab] + 'の写真はまだありません</div>')
+      + (hid.length && canHide() ? `<details class="phhid"><summary>隠した写真（${hid.length}枚）</summary>
+          <div class="phgn">工場・事務所の画面とスマホには出ていません。「元にもどす」で、また出るようになります</div>${thumbsH(hid, true)}</details>` : "");
     hydrate($("phItemList"));
   }
   /* 品の写真を、送ったまとまり（sendId）ごとに並べる */
@@ -2008,7 +2030,7 @@ const PHOTO = (()=>{
     opt = opt || {};
     closeItemPhotos(true);
     viewKey = no + "|" + br; viewOnClose = opt.onClose || null;
-    viewTab = opt.tab || "progress"; viewData = {progress:[], done:[], question:[]};
+    viewTab = opt.tab || "progress"; viewData = {progress:[], done:[], question:[], hidden:[]};
     $("phItemTitle").textContent = "写真：" + no + "-" + br + "　" + (title || "");
     renderItemPhotos();
     if(!$("phItemDlg").open) $("phItemDlg").showModal();
@@ -2017,8 +2039,9 @@ const PHOTO = (()=>{
       .onSnapshot(s=>{
         if(viewKey !== key) return;
         const docs = s.docs.map(d=>{ const x = d.data({serverTimestamps:"estimate"}); return Object.assign({}, x, {id:d.id, atMs: x.at && x.at.toDate ? x.at.toDate().getTime() : 0}); });
-        viewData.progress = groupPhotos(docs.filter(x=>x.kind==="progress"));
-        viewData.done = groupPhotos(docs.filter(x=>x.kind==="done"));
+        viewData.progress = groupPhotos(docs.filter(x=>x.kind==="progress" && !x.hidden));
+        viewData.done = groupPhotos(docs.filter(x=>x.kind==="done" && !x.hidden));
+        viewData.hidden = docs.filter(x=>x.hidden);
         renderItemPhotos();
       }, ()=>{ if(viewKey===key){ $("phItemList").innerHTML = '<div class="qnone">写真を読み込めません</div>'; } });
     /* 質問の写真：その品の質問（最近30日＋対応中）に付いた写真 */
@@ -2039,6 +2062,19 @@ const PHOTO = (()=>{
   }
   function initItemPhotosDlg(){
     $("phItemTabs").addEventListener("click", e=>{ const b = e.target.closest("[data-pt]"); if(!b) return; viewTab = b.dataset.pt; renderItemPhotos(); });
+    /* 隠す・元にもどす：写真の記録に「隠した」の印を付けるだけ（写真は消さない） */
+    $("phItemList").addEventListener("click", async e=>{
+      const b = e.target.closest("[data-phhide]"); if(!b || !viewKey || !canHide()) return;
+      e.preventDefault(); e.stopPropagation();
+      const back = !!b.dataset.back, [no, br] = viewKey.split("|");
+      if(!back && !confirm("この写真を隠しますか？\n工場・事務所の画面とスマホに出なくなります（写真は消えません。「隠した写真」から元にもどせます）")) return;
+      b.disabled = true;
+      try{
+        await db.collection("jobs").doc(no).collection("kojo_items").doc(br).collection("photos").doc(b.dataset.phhide)
+          .update({ hidden:!back, hiddenAt:FV.serverTimestamp(), hiddenBy:ME.uid, hiddenName:(ME.rname || "") });   // 名前は権限の設定で登録した名前そのまま（守りの決まりで同じか確かめる）
+        window.__officeToast && window.__officeToast(back ? "写真を元にもどしました" : "写真を隠しました");
+      }catch(x){ b.disabled = false; alert((back ? "元にもどせませんでした" : "隠せませんでした") + "（" + ((x && x.code) || x) + "）"); }
+    });
     $("phItemClose").onclick = ()=>closeItemPhotos();
     $("phItemDlg").addEventListener("cancel", e=>{ e.preventDefault(); closeItemPhotos(); });
   }
