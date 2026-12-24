@@ -492,6 +492,18 @@ body.display{font-size:clamp(20px, min(2.6vw, 3.1vh), 64px)}
 .phhide:hover{color:var(--red); border-color:var(--red)}
 .phhid{margin-top:14px; padding-top:10px; border-top:1px dashed var(--line)}
 .phhid summary{cursor:pointer; font-weight:700; color:var(--sub)}
+/* パソコンから写真を送る（2026-12-25） */
+.phsendrow{margin:10px 0 4px}
+.phsendrow .btn{font-weight:800}
+.phsend{margin:10px 0; padding:12px; border:2px solid var(--blue); border-radius:10px; background:var(--card); display:flex; flex-direction:column; gap:8px}
+.phsend-h{font-weight:800}
+.phsend .phs img{width:100%; height:100%; object-fit:cover}
+.phsend .ph{cursor:default}
+.phsend-l{display:flex; flex-direction:column; gap:4px; font-weight:700; color:var(--sub)}
+.phsend-l textarea{font:inherit; font-size:15px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; resize:vertical}
+.phsend-b{display:flex; gap:8px; justify-content:flex-end}
+.phsend-m{font-weight:700}
+.phsend-m.bad{color:var(--red)}
 </style>
 </head>
 <body>
@@ -740,6 +752,16 @@ body.display{font-size:clamp(20px, min(2.6vw, 3.1vh), 64px)}
   <div class="dlg-h"><h2 id="phItemTitle">写真</h2><button class="btn x" id="phItemClose">閉じる</button></div>
   <div class="dlg-b">
     <div class="tabs qtabs" id="phItemTabs"></div>
+    <!-- 事務所：パソコンから写真を送る（種類は「事務所から」。2026-12-25 設計からの依頼） -->
+    <div class="phsendrow" id="phSendRow" hidden><button class="btn" id="phSendPick">＋ パソコンから写真を送る</button>
+      <input type="file" id="phSendFile" accept="image/*" multiple hidden></div>
+    <div class="phsend" id="phSendBox" hidden>
+      <div class="phsend-h">「事務所から」の写真として送ります（<span id="phSendN">0</span>枚）</div>
+      <div class="phs" id="phSendPrev"></div>
+      <label class="phsend-l">ひとこと（なくてもよい）<textarea id="phSendNote" maxlength="200" rows="2" placeholder="例：五百木　○○の参考に"></textarea></label>
+      <div class="phsend-b"><button class="btn" id="phSendCancel">やめる</button><button class="btn primary" id="phSendGo">送る</button></div>
+      <div class="phsend-m" id="phSendMsg"></div>
+    </div>
     <div id="phItemList"></div>
   </div>
 </dialog>
@@ -1877,7 +1899,7 @@ const PHOTO = (()=>{
   const QRLIB = { url: "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js",
                   sha: "18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780" };
   const MAX_SIDE = 1600, MAX_BYTES = 2 * 1024 * 1024, RECENT_DAYS = 30;
-  const KIND = { progress: "途中", done: "完成", question: "質問" };
+  const KIND = { progress: "途中", done: "完成", office: "事務所から", question: "質問" };
   const $ = id => document.getElementById(id);
 
   async function token(){ const u = auth.currentUser; if(!u) throw {code:"no-auth"}; return u.getIdToken(); }
@@ -1976,21 +1998,21 @@ const PHOTO = (()=>{
         if(x.hidden) return;   // 事務所が隠した写真は、枚数・新しい写真の知らせに入れない（2026-12-24）
         const at = x.at && x.at.toDate ? x.at.toDate().getTime() : 0;
         docs.push(Object.assign({}, x, {id:d.id, no:job.id, br:it.id, atMs:at}));
-        if(!m[k]) m[k] = {n:0, last:0, progress:0, done:0}; m[k].n++; if(at > m[k].last) m[k].last = at;
-        if(x.kind === "progress" || x.kind === "done") m[k][x.kind]++;
+        if(!m[k]) m[k] = {n:0, last:0, progress:0, done:0, office:0}; m[k].n++; if(at > m[k].last) m[k].last = at;
+        if(x.kind === "progress" || x.kind === "done" || x.kind === "office") m[k][x.kind]++;
       });
       recent = m; recentDocs = docs; recentLoaded = true; recentCbs.forEach(cb=>cb());
     }, ()=>{ /* 読めない時（公開直後で索引の準備中など）は、5分後にもう一度ためす */
       setTimeout(()=>{ recentStarted = false; startRecent(); }, 5 * 60e3);
     });
   }
-  const recentOf = (no, br) => recent[no + "|" + br] || {n:0, last:0, progress:0, done:0};
+  const recentOf = (no, br) => recent[no + "|" + br] || {n:0, last:0, progress:0, done:0, office:0};
   /* 最近30日の写真（1枚ずつ）。読めていない時は null（事務所の「新しい写真」の知らせに使う） */
   const recentList = () => recentLoaded ? recentDocs : null;
   function onRecent(cb){ recentCbs.push(cb); }
 
   /* 品の写真の窓（途中・完成・質問のタブ。工場・事務所で共通） */
-  let viewUnsub = null, viewTab = "progress", viewData = {progress:[], done:[], question:[], hidden:[]}, viewKey = null, viewOnClose = null;
+  let viewUnsub = null, viewTab = "progress", viewData = {progress:[], done:[], office:[], question:[], hidden:[]}, viewKey = null, viewOnClose = null;
   /* 写真を隠せるのは事務所の人（admin・office）だけ。隠した写真は消えずに残り、「隠した写真」から元にもどせる（2026-12-24） */
   const canHide = ()=>typeof ME !== "undefined" && ME && ME.roles && (!!ME.roles.admin || !!ME.roles.office);
   function hideBtn(p, back){
@@ -2004,7 +2026,8 @@ const PHOTO = (()=>{
   }
   function fmtAt(ms){ return ms ? fmtStamp(new Date(ms).toISOString()) : ""; }
   function renderItemPhotos(){
-    const tabs = ["progress","done","question"];
+    const tabs = ["progress","done","office","question"];
+    $("phSendRow").hidden = !canHide() || !$("phSendBox").hidden;
     /* タブの数は写真の枚数（送った回数ではない。一覧の「途中写真 N枚」と同じ数え方） */
     $("phItemTabs").innerHTML = tabs.map(t=>`<button data-pt="${t}" class="${viewTab===t?"on":""}">${KIND[t]}<span class="pn">${viewData[t].reduce((s,g)=>s + (g.photos || []).length, 0)}枚</span></button>`).join("");
     const list = viewData[viewTab];
@@ -2030,7 +2053,8 @@ const PHOTO = (()=>{
     opt = opt || {};
     closeItemPhotos(true);
     viewKey = no + "|" + br; viewOnClose = opt.onClose || null;
-    viewTab = opt.tab || "progress"; viewData = {progress:[], done:[], question:[], hidden:[]};
+    viewTab = opt.tab || "progress"; viewData = {progress:[], done:[], office:[], question:[], hidden:[]};
+    sendReset();
     $("phItemTitle").textContent = "写真：" + no + "-" + br + "　" + (title || "");
     renderItemPhotos();
     if(!$("phItemDlg").open) $("phItemDlg").showModal();
@@ -2041,6 +2065,7 @@ const PHOTO = (()=>{
         const docs = s.docs.map(d=>{ const x = d.data({serverTimestamps:"estimate"}); return Object.assign({}, x, {id:d.id, atMs: x.at && x.at.toDate ? x.at.toDate().getTime() : 0}); });
         viewData.progress = groupPhotos(docs.filter(x=>x.kind==="progress" && !x.hidden));
         viewData.done = groupPhotos(docs.filter(x=>x.kind==="done" && !x.hidden));
+        viewData.office = groupPhotos(docs.filter(x=>x.kind==="office" && !x.hidden));
         viewData.hidden = docs.filter(x=>x.hidden);
         renderItemPhotos();
       }, ()=>{ if(viewKey===key){ $("phItemList").innerHTML = '<div class="qnone">写真を読み込めません</div>'; } });
@@ -2056,11 +2081,74 @@ const PHOTO = (()=>{
   }
   function closeItemPhotos(silent){
     if(viewUnsub){ viewUnsub(); viewUnsub = null; }
+    sendReset();
     viewKey = null;
     if(!silent && $("phItemDlg").open) $("phItemDlg").close();
     const cb = viewOnClose; viewOnClose = null; if(!silent && cb) cb();
   }
+  /* ---------- パソコンから写真を送る（2026-12-25 設計からの依頼） ----------
+     事務所の人（admin・office）だけ。種類は「事務所から」（office）。1回に5枚まで。
+     スマホと同じように、長い辺1600の JPEG に作り直してから置く（撮影場所などの情報はここで消える）。
+     先に写真を全部置いてから、記録をまとめて1回で書く（送ったまとまり sendId は同じ） */
+  const SEND_MAX = 5;
+  let sendFiles = [], sendBusy = false, sendUrls = [];
+  function sendMsg(t, bad){ const m = $("phSendMsg"); if(!m) return; m.textContent = t || ""; m.className = "phsend-m" + (bad ? " bad" : ""); }
+  function sendReset(){
+    if(sendBusy) return;
+    sendUrls.forEach(u=>URL.revokeObjectURL(u)); sendUrls = []; sendFiles = [];
+    if(!$("phSendBox")) return;
+    $("phSendBox").hidden = true; $("phSendPrev").innerHTML = ""; $("phSendNote").value = ""; $("phSendFile").value = ""; sendMsg("");
+    $("phSendRow").hidden = !canHide();
+  }
+  function sendPicked(list){
+    if(sendBusy || !viewKey || !canHide()) return;
+    let fs = Array.from(list || []); if(!fs.length) return;
+    const over = fs.length > SEND_MAX; if(over) fs = fs.slice(0, SEND_MAX);
+    sendUrls.forEach(u=>URL.revokeObjectURL(u)); sendUrls = fs.map(f=>URL.createObjectURL(f)); sendFiles = fs;
+    $("phSendN").textContent = fs.length;
+    $("phSendPrev").innerHTML = sendUrls.map(u=>`<span class="ph"><img alt="送る写真" src="${u}"></span>`).join("");
+    $("phSendBox").hidden = false; $("phSendRow").hidden = true;
+    sendMsg(over ? "1回に送れるのは " + SEND_MAX + " 枚までです。はじめの " + SEND_MAX + " 枚にしました" : "");
+  }
+  async function sendGo(){
+    if(sendBusy || !viewKey || !canHide() || !sendFiles.length) return;
+    const [no, br] = viewKey.split("|"), key = viewKey, note = $("phSendNote").value.trim().slice(0, 200);
+    sendBusy = true; $("phSendGo").disabled = $("phSendCancel").disabled = true;
+    const sendId = newId(), done = [];
+    try{
+      /* 先に品を確かめる（取り消した品・無い品には送れない。置いたあとで記録だけはじかれて、ファイルが残るのを防ぐ） */
+      sendMsg("確かめています…");
+      const it = await db.collection("jobs").doc(no).collection("kojo_items").doc(br).get();
+      if(!it.exists || (it.data() || {}).canceled) throw { code:"canceled", message:"この品は取り消されているため、写真を送れません" };
+      for(let i = 0; i < sendFiles.length; i++){
+        const f = sendFiles[i];
+        sendMsg((i + 1) + " / " + sendFiles.length + " 枚目を準備しています…");
+        let p;
+        try{ p = await shrink(f); }
+        catch(e){ throw { code:(e && e.code) || "bad-image", message:"「" + (f.name || "写真") + "」は送れません（" + ((e && e.message) || "写真として読めませんでした") + "）。JPEG・PNG の写真を選んでください" }; }
+        const id = newId(), path = "photos/i/" + no + "/" + br + "/" + id + ".jpg";
+        await put(path, p.blob, r=>sendMsg((i + 1) + " / " + sendFiles.length + " 枚目を送っています… " + Math.round(r * 100) + "%"));
+        done.push({ id, path, w:p.w, h:p.h, size:p.blob.size });
+      }
+      sendMsg("記録しています…");
+      const col = db.collection("jobs").doc(no).collection("kojo_items").doc(br).collection("photos"), b = db.batch();
+      done.forEach(x=>b.set(col.doc(x.id), { kind:"office", path:x.path, w:x.w, h:x.h, size:x.size, at:FV.serverTimestamp(),
+                                           byUid:ME.uid, name:(ME.rname || ""), note, sendId }));   // 名前は権限の設定で登録した名前（守りの決まりで同じか確かめる）
+      await b.commit();
+      sendBusy = false; $("phSendGo").disabled = $("phSendCancel").disabled = false;
+      sendReset();
+      window.__officeToast && window.__officeToast("写真を送りました（" + done.length + "枚）");
+      if(viewKey === key){ viewTab = "office"; renderItemPhotos(); }
+    }catch(e){
+      sendBusy = false; $("phSendGo").disabled = $("phSendCancel").disabled = false;
+      sendMsg("送れませんでした：" + errText(e) + (done.length ? "（記録はしていません。もう一度「送る」を押してください）" : ""), true);
+    }
+  }
   function initItemPhotosDlg(){
+    $("phSendPick").onclick = ()=>{ if(canHide() && !sendBusy) $("phSendFile").click(); };
+    $("phSendFile").addEventListener("change", e=>{ sendPicked(e.target.files); });
+    $("phSendCancel").onclick = ()=>sendReset();
+    $("phSendGo").onclick = sendGo;
     $("phItemTabs").addEventListener("click", e=>{ const b = e.target.closest("[data-pt]"); if(!b) return; viewTab = b.dataset.pt; renderItemPhotos(); });
     /* 隠す・元にもどす：写真の記録に「隠した」の印を付けるだけ（写真は消さない） */
     $("phItemList").addEventListener("click", async e=>{
@@ -2084,7 +2172,7 @@ const PHOTO = (()=>{
   function chip(no, br, cls){
     const r = recentOf(no, br), c = cls || "chip phchip";
     const qn = (typeof QA !== "undefined") ? QA.list().filter(q=>q.jobKey===no && q.br===br).reduce((s,q)=>s + (q.photos || []).length, 0) : 0;
-    return [["progress", r.progress || 0], ["done", r.done || 0], ["question", qn]].filter(x=>x[1] > 0)
+    return [["progress", r.progress || 0], ["done", r.done || 0], ["office", r.office || 0], ["question", qn]].filter(x=>x[1] > 0)
       .map(([t, n])=>`<button class="${c}" data-phitem="${esc(no)}|${esc(br)}" data-phtab="${t}" title="この品の${KIND[t]}の写真">${KIND[t]}写真 ${n}枚</button>`).join("");
   }
 
@@ -2095,10 +2183,10 @@ const PHOTO = (()=>{
   function square(no, br, it){
     const r = recentOf(no, br);
     const qn = (typeof QA !== "undefined") ? QA.list().filter(q=>q.jobKey===no && q.br===br).reduce((s,q)=>s + (q.photos || []).length, 0) : 0;
-    const pn = r.progress || 0, dn = r.done || 0;
-    if(!pn && !dn && !qn) return '<span class="phsq ph-none" aria-hidden="true"></span>';
-    const tab = (it && (it.done || it.wait) && dn) ? "done" : pn ? "progress" : dn ? "done" : "question";
-    return `<button class="phsq" data-phitem="${esc(no)}|${esc(br)}" data-phtab="${tab}" title="この品の写真（途中・完成・質問）">${CAM}<span>写真</span></button>`;
+    const pn = r.progress || 0, dn = r.done || 0, on = r.office || 0;
+    if(!pn && !dn && !on && !qn) return '<span class="phsq ph-none" aria-hidden="true"></span>';
+    const tab = (it && (it.done || it.wait) && dn) ? "done" : pn ? "progress" : dn ? "done" : on ? "office" : "question";
+    return `<button class="phsq" data-phitem="${esc(no)}|${esc(br)}" data-phtab="${tab}" title="この品の写真（途中・完成・事務所から・質問）">${CAM}<span>写真</span></button>`;
   }
 
   /* ---------- QR コード ---------- */

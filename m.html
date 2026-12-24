@@ -55,6 +55,7 @@
   .th .p button{position:absolute; top:3px; right:3px; width:30px; height:30px; border-radius:50%; border:0; background:rgba(0,0,0,.65); color:#fff; font-size:18px; font-weight:800}
   .th .p.up::after{content:"✓"; position:absolute; left:4px; bottom:2px; color:#fff; font-weight:900; text-shadow:0 0 4px #000}
   .th .p .k{position:absolute; left:0; bottom:0; right:0; background:rgba(0,0,0,.55); color:#fff; font-size:12px; font-weight:800; padding:1px 4px}
+  .th .p .k.of{background:rgba(29,78,216,.9)}   /* 事務所からの写真は青い札 */
   .lab{font-weight:800; font-size:16px}
   .note{color:var(--sub); font-size:14px}
   .stat{font-size:17px; font-weight:700; min-height:1.4em} .stat.bad{color:var(--red)} .stat.ok{color:var(--green)}
@@ -324,7 +325,7 @@ const firebaseConfig = {
     box.addEventListener("touchend", end); box.addEventListener("touchcancel", end);
   }
   const LIMIT = { progress:5, done:5, question:3 };
-  const KIND = { progress:"途中", done:"完成", question:"質問" };
+  const KIND = { progress:"途中", done:"完成", office:"事務所から", question:"質問" };   // 事務所から：事務所（設計など）がパソコンから送った写真（2026-12-25）
   const RID_RE = /^[A-Za-z0-9]{28}$/;
   const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const standalone = navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
@@ -618,7 +619,7 @@ const firebaseConfig = {
     if(jobKey !== key) return;
     const ps = s.docs.map(d=>d.data()).filter(p=>p && typeof p.path === "string" && !p.hidden);   // 事務所が隠した写真は出さない（2026-12-24）
     $("jPhLab").textContent = ps.length ? "この品の写真（" + ps.length + "枚）" : "この品の写真はまだありません";
-    $("jPh").innerHTML = ps.map(p=>`<button class="p" data-ph="${esc(p.path)}" data-cap="${esc(KIND[p.kind]||"")}　${esc(p.name||"")}　${esc(stamp(p.at))}"><img alt="" data-src="${esc(p.path)}"><span class="k">${esc(KIND[p.kind]||"")}</span></button>`).join("");
+    $("jPh").innerHTML = ps.map(p=>`<button class="p" data-ph="${esc(p.path)}" data-cap="${esc(KIND[p.kind]||"")}　${esc(p.name||"")}　${esc(stamp(p.at))}"><img alt="" data-src="${esc(p.path)}"><span class="k${p.kind === "office" ? " of" : ""}">${esc(KIND[p.kind]||"")}</span></button>`).join("");
     fillImgs($("jPh"));
   }
   $("jPh").addEventListener("click", e=>{ const b = e.target.closest("[data-ph]"); if(b) showPhoto(b.dataset.ph, b.dataset.cap); });
