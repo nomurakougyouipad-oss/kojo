@@ -310,7 +310,8 @@ details.more-f .two{margin-top:10px}
 .nipnotice summary{cursor:pointer; font-weight:800}
 .nipnotice .sub{font-weight:400; color:var(--sub); font-size:15px}
 .nipnotice ul{margin:6px 0 0; padding-left:1.4em; columns:2; font-size:16px}
-.job .jh .owner{font-size:15px; color:var(--sub); font-weight:700}
+/* 現場担当（日報の注番の担当）：注番のすぐ横に、黒い字の札で出す（2026-12-25 オーナー） */
+.job .jh .owner{font-size:16px; color:var(--ink); font-weight:800; border:2px solid var(--ink); border-radius:999px; padding:1px 12px; background:var(--card); white-space:nowrap}
 .chip.reqchip{color:var(--blue, #1a56c4); border-color:var(--blue, #1a56c4)}
 .chip.qrow{cursor:pointer; margin-right:6px; font-size:13px}
 
@@ -1502,7 +1503,7 @@ function initOffice(){
     $("list").innerHTML = jobs.length ? jobs.map(x=>`
       <div class="job">
         <div class="jh">
-          <span class="no">${esc(x.j.no)}</span><span class="title">${esc(x.j.title)}</span>${PEOPLE.owner(x.j.no) ? `<span class="owner">担当 ${esc(PEOPLE.owner(x.j.no))}</span>` : ""}
+          <span class="no">${esc(x.j.no)}</span>${(o=>o && o !== "その他" ? `<span class="owner" title="日報の注番の担当">現場担当 ${esc(o)}</span>` : "")(PEOPLE.owner(x.j.no))}<span class="title">${esc(x.j.title)}</span>
           ${isOffice?`<span class="acts"><button class="btn" data-addto="${x.k}">＋ 品を足す</button><button class="btn" data-retitle="${x.k}">件名を直す</button></span>`:""}
         </div>
         ${x.items.map(it=>{ const d=dueInfo(it); return `
