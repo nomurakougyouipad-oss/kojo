@@ -409,8 +409,14 @@ details.more-f .two{margin-top:10px}
 .phhow{margin:0; padding-left:1.4em; font-size:1.05em; line-height:1.7}
 .phleft{font-weight:700; color:var(--sub)}
 .phview{width:96vw; height:94vh; max-width:none; max-height:none; padding:0; border:0; background:#111; color:#fff}
-.phview[open]{display:flex; flex-direction:column; align-items:center; justify-content:center}
-.phview img{max-width:100%; max-height:calc(94vh - 40px); object-fit:contain}
+.phview[open]{display:flex; flex-direction:column}
+.phvbar{display:flex; align-items:center; gap:8px; padding:8px 10px; background:#000}
+.phvbar button{min-width:48px; padding:6px 14px; border:2px solid #9ca3af; border-radius:10px; background:#1f2937; color:#fff; font-size:18px; font-weight:800; cursor:pointer}
+.phvbar button:hover{background:#374151} .phvbar .phvsp{flex:1}
+.phvbox{flex:1; min-height:0; overflow:auto; position:relative; cursor:grab; touch-action:none; user-select:none}
+.phvbox.drag{cursor:grabbing}
+.phvstage{position:relative; display:flex; align-items:center; justify-content:center; min-width:100%; min-height:100%}
+.phvstage img{display:block; flex:none; max-width:none; max-height:none}
 .phviewmsg{position:absolute; top:45%; width:100%; text-align:center}
 .phviewhint{font-size:.85em; opacity:.7; padding:6px}
 .phpick{margin:6px 0}
@@ -834,9 +840,13 @@ body.display{font-size:clamp(20px, min(2.6vw, 3.1vh), 64px)}
 </dialog>
 
 <!-- 写真を大きく見る（工場・事務所で共通） -->
-<dialog id="phView" class="phview" onclick="this.close()">
-  <img id="phViewImg" alt="写真"><div class="phviewmsg" id="phViewMsg"></div>
-  <div class="phviewhint">画面を押すと閉じます</div>
+<dialog id="phView" class="phview">
+  <!-- 写真を大きく見る（2026-12-26：大きく・小さく・動かせるようにした） -->
+  <div class="phvbar"><button id="phvOut" title="小さく">－</button><button id="phvPlus" title="大きく">＋</button><button id="phvFit" title="写真ぜんたい">全体</button>
+    <span class="phvsp"></span><button id="phvClose">閉じる</button></div>
+  <div class="phvbox" id="phvBox"><div class="phvstage" id="phvStage"><img id="phViewImg" alt="写真" draggable="false"></div></div>
+  <div class="phviewmsg" id="phViewMsg"></div>
+  <div class="phviewhint">ホイール（指2本）で大きく・小さく　ドラッグで動かす　2回クリックで大きく（もう一度で元にもどる）</div>
 </dialog>
 
 <!-- 工場・事務所：質問と回答の一覧 -->
@@ -2018,11 +2028,51 @@ const PHOTO = (()=>{
       url(b.dataset.ph).then(u=>{ b.innerHTML = '<img alt="写真" src="' + u + '">'; }, ()=>{ b.innerHTML = '<span class="phload">読めません</span>'; });
     });
   }
-  /* 大きく見る（押すと閉じる） */
+  /* 大きく見る：ホイール・＋－で大きく小さく、ドラッグで動かす、2回クリックで2.5倍、指2本で広げる（2026-12-26 オーナー「ズームできますか」）
+     閉じるのは「閉じる」か Esc（ドラッグとまちがえて閉じないように、写真を押しても閉じない） */
+  const PV = { w:0, h:0, fit:1, z:1 };
+  function pvFit(){ const box = $("phvBox"); if(!PV.w) return; PV.fit = Math.max(0.02, Math.min(box.clientWidth / PV.w, box.clientHeight / PV.h)); }
+  function pvLayout(){
+    const img = $("phViewImg"), st = $("phvStage"), box = $("phvBox"); if(!PV.w) return;
+    const W = Math.round(PV.w * PV.fit * PV.z), H = Math.round(PV.h * PV.fit * PV.z);
+    img.style.width = W + "px"; img.style.height = H + "px";
+    st.style.width = Math.max(box.clientWidth, W) + "px"; st.style.height = Math.max(box.clientHeight, H) + "px";
+  }
+  function pvZoom(z, cx, cy){   // cx, cy：画面の中の点（そこがずれないように大きくする）
+    const box = $("phvBox"), img = $("phViewImg"); if(!PV.w) return;
+    z = Math.max(1, Math.min(8, z));
+    if(cx == null){ cx = box.clientWidth / 2; cy = box.clientHeight / 2; }
+    const fx = (box.scrollLeft + cx - img.offsetLeft) / Math.max(1, img.offsetWidth), fy = (box.scrollTop + cy - img.offsetTop) / Math.max(1, img.offsetHeight);
+    PV.z = z; pvLayout();
+    box.scrollLeft = fx * img.offsetWidth + img.offsetLeft - cx; box.scrollTop = fy * img.offsetHeight + img.offsetTop - cy;
+  }
+  function pvReset(){ PV.z = 1; pvFit(); pvLayout(); const box = $("phvBox"); box.scrollLeft = box.scrollTop = 0; }
+  $("phViewImg").addEventListener("load", ()=>{ const img = $("phViewImg"); PV.w = img.naturalWidth; PV.h = img.naturalHeight; pvReset(); });
+  $("phvPlus").onclick = ()=>pvZoom(PV.z * 1.5);
+  $("phvOut").onclick = ()=>pvZoom(PV.z / 1.5);
+  $("phvFit").onclick = pvReset;
+  $("phvClose").onclick = ()=>$("phView").close();
+  $("phvBox").addEventListener("wheel", e=>{ if(!PV.w) return; e.preventDefault(); const r = $("phvBox").getBoundingClientRect(); pvZoom(PV.z * (e.deltaY < 0 ? 1.25 : 0.8), e.clientX - r.left, e.clientY - r.top); }, { passive:false });
+  $("phvBox").addEventListener("dblclick", e=>{ const r = $("phvBox").getBoundingClientRect(); pvZoom(PV.z >= 2 ? 1 : 2.5, e.clientX - r.left, e.clientY - r.top); });
+  /* ドラッグ・指で動かす／指2本で広げる（ポインターで1つにまとめる） */
+  const PT = new Map(); let PDR = null, PPN = null;
+  $("phvBox").addEventListener("pointerdown", e=>{
+    const box = $("phvBox"); PT.set(e.pointerId, { x:e.clientX, y:e.clientY }); try{ box.setPointerCapture(e.pointerId); }catch(er){}
+    if(PT.size === 1){ PDR = { x:e.clientX, y:e.clientY, sl:box.scrollLeft, st:box.scrollTop }; box.classList.add("drag"); }
+    if(PT.size === 2){ const [a, b] = [...PT.values()], r = box.getBoundingClientRect(); PPN = { d:Math.hypot(a.x - b.x, a.y - b.y) || 1, z:PV.z, cx:(a.x + b.x) / 2 - r.left, cy:(a.y + b.y) / 2 - r.top }; PDR = null; }
+  });
+  $("phvBox").addEventListener("pointermove", e=>{
+    if(!PT.has(e.pointerId)) return; PT.set(e.pointerId, { x:e.clientX, y:e.clientY }); const box = $("phvBox");
+    if(PPN && PT.size >= 2){ const [a, b] = [...PT.values()]; pvZoom(PPN.z * Math.hypot(a.x - b.x, a.y - b.y) / PPN.d, PPN.cx, PPN.cy); }
+    else if(PDR){ box.scrollLeft = PDR.sl - (e.clientX - PDR.x); box.scrollTop = PDR.st - (e.clientY - PDR.y); }
+  });
+  const pvUp = e=>{ PT.delete(e.pointerId); if(PT.size < 2) PPN = null; if(!PT.size){ PDR = null; $("phvBox").classList.remove("drag"); } };
+  $("phvBox").addEventListener("pointerup", pvUp); $("phvBox").addEventListener("pointercancel", pvUp);
+  window.addEventListener("resize", ()=>{ if($("phView").open && PV.w){ pvFit(); pvLayout(); } });
   document.addEventListener("click", e=>{
     const b = e.target.closest("[data-ph]"); if(!b) return;
     e.preventDefault();
-    const d = $("phView"); $("phViewImg").removeAttribute("src"); $("phViewMsg").textContent = "読み込んでいます…";
+    const d = $("phView"); PV.w = PV.h = 0; PV.z = 1; $("phViewImg").removeAttribute("src"); $("phViewImg").style.width = $("phViewImg").style.height = "0px"; $("phViewMsg").textContent = "読み込んでいます…";
     if(!d.open) d.showModal();
     url(b.dataset.ph).then(u=>{ $("phViewImg").src = u; $("phViewMsg").textContent = ""; }, ()=>{ $("phViewMsg").textContent = "写真を読み込めません"; });
   });
