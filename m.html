@@ -66,6 +66,9 @@
   /* 品のくわしい画面 */
   .jhead{background:#fff; border:2px solid var(--line); border-radius:14px; padding:14px 16px}
   .jhead .no{font-size:24px; font-weight:900} .jhead .ti{color:var(--sub); font-size:15px; margin-top:2px}
+  /* 現場担当（日報の注番の担当）の札（2026-12-25） */
+  .own{display:inline-block; margin-left:8px; padding:0 9px; border:2px solid var(--ink); border-radius:999px; background:#fff; color:var(--ink); font-size:14px; font-weight:800; vertical-align:3px; white-space:nowrap}
+  .jhead .own{font-size:15px; vertical-align:4px}
   .jhead .what{font-size:21px; font-weight:800; margin-top:6px}
   .jhead .due{font-size:17px; font-weight:800; margin-top:6px} .jhead .due .over{color:var(--red)} .jhead .due .soon{color:var(--amber)}
   .inst{background:#fff; border:2px solid var(--line); border-radius:14px; padding:14px 16px; font-size:18px; line-height:1.7; white-space:pre-wrap; overflow-wrap:anywhere}
@@ -144,7 +147,7 @@
   <section id="sList" hidden>
     <div class="tabs" id="lTabs"><button data-m="work">仕事</button><button data-m="insp">検品<span class="cnt" id="inspCnt" hidden></span></button><button data-m="qa">質問<span class="cnt g" id="qaCnt" hidden></span></button><button data-m="req">依頼</button></div>
     <div class="note" id="lNote"></div>
-    <input class="txt" id="search" type="search" placeholder="🔍 注番・品名でさがす" autocomplete="off">
+    <input class="txt" id="search" type="search" placeholder="🔍 注番・品名・担当でさがす" autocomplete="off">
     <button class="big" id="rNew" hidden>＋ 製作依頼を出す</button>
     <div class="items" id="items"></div>
     <div class="stat bad" id="lStat"></div>
@@ -334,6 +337,8 @@ const firebaseConfig = {
   const doneLocal = new Set(), inspLocal = new Set();
   /* 読んだもの：品（未完了・最近完成した品）、案件の件名、自分の質問 */
   let openItems = {}, recentItems = {}, items = {}, qs = {}, reqs = {}, rq = null, rOpen = null, nippo = null;
+  /* 現場担当（日報の注番の担当）：日報の注番の一覧（nippoMirror/jobs）を読んで覚える。30分たったら読み直す（2026-12-25 オーナー） */
+  let owners = {}, ownersAt = 0, ownersBusy = false;
   const titles = {}, titleLoading = new Set(), unsubs = [];
 
   function show(id){ ["sLoad","sMsg","sIos","sReg","sList","sJob","sItem","sInsp","sQ","sReqForm","sReq","sDone"].forEach(x=>$(x).hidden = x!==id); window.scrollTo(0, 0); }
@@ -449,15 +454,29 @@ const firebaseConfig = {
   /* 止められた時：読んだ中身を画面と記憶から消す（スマホに保存はしていない。開いている画面の中にある分も消す） */
   function forget(){
     openItems = {}; recentItems = {}; items = {}; qs = {}; jobKey = null; jobLast = null; qOpen = null; insp = null;
-    reqs = {}; rOpen = null; nippo = null; if(rq){ rq.photos.forEach(p=>URL.revokeObjectURL(p.url)); rq = null; }
+    reqs = {}; rOpen = null; nippo = null; owners = {}; ownersAt = 0; if(rq){ rq.photos.forEach(p=>URL.revokeObjectURL(p.url)); rq = null; }
     imgCache.forEach(u=>{ try{ URL.revokeObjectURL(u); }catch(e){} }); imgCache.clear();
     ["items", "jHead", "jInst", "jKv", "jPh", "jReq", "qBody", "kTarget", "qTarget", "rBody", "rqTh", "rqNoList", "rqNoSel"].forEach(id=>{ $(id).innerHTML = ""; });
     try{ PDF.close(); }catch(e){}
     $("phView").hidden = true; $("phImg").removeAttribute("src");
   }
+  function loadOwners(){
+    if(ownersBusy || Date.now() - ownersAt < 30 * 60e3) return;
+    ownersBusy = true;
+    db.collection("nippoMirror").doc("jobs").get().then(d=>{
+      const it = d.exists ? (d.data().items || {}) : {}, m = {};
+      Object.values(it).forEach(j=>{ if(j && typeof j.no === "string"){ const o = String(j.owner || "").trim(); if(o && o !== "その他") m[j.no.toUpperCase()] = o; } });
+      owners = m;
+      if(!$("sList").hidden) renderList();
+      if(!$("sJob").hidden && jobKey) renderJob();
+    }, ()=>{ /* 読めない時は札を出さないだけ（次は30分後にためす） */ }).then(()=>{ ownersAt = Date.now(); ownersBusy = false; });
+  }
+  const ownerOf = k => owners[String(k || "").toUpperCase()] || "";
+  const ownTag = k => ownerOf(k) ? '<span class="own">現場担当 ' + esc(ownerOf(k)) + '</span>' : "";
   let capOpen = false, capRecent = false;
   function startData(){
     if(unsubs.length) return;
+    loadOwners();
     const fail = async e=>{
       stopData();
       if(e && e.code === "permission-denied" && auth.currentUser){        // 止められた時など：登録を確かめなおす
@@ -516,6 +535,7 @@ const firebaseConfig = {
   function openList(m){
     if(m && m !== mode) shown = PAGE;
     if(m) mode = m;
+    loadOwners();
     show("sList"); renderList();
   }
   /* 「もっと見る」：はじめは PAGE 件だけ出す（画面をごちゃつかせない・重くしない） */
@@ -537,12 +557,12 @@ const firebaseConfig = {
     if(mode === "qa") return renderQList();
     if(mode === "req") return renderReqList();
     const arr = Object.values(items).filter(x=> mode === "insp" ? (x.wait && !inspLocal.has(x.key)) : (!x.wait && !doneLocal.has(x.key)))
-      .filter(x=>!q || norm(x.jobKey + "-" + x.br + " " + x.what + " " + (titles[x.jobKey]||"")).includes(q))
+      .filter(x=>!q || norm(x.jobKey + "-" + x.br + " " + x.what + " " + (titles[x.jobKey]||"") + " " + ownerOf(x.jobKey)).includes(q))
       .sort((a,b)=>String(a.due||"9").localeCompare(String(b.due||"9")) || String(a.jobKey).localeCompare(String(b.jobKey)) || String(a.br).localeCompare(String(b.br)));
     $("items").innerHTML = arr.length ? pageOf(arr, x=>{
       const di = dueInfo(x.due), qa = qOfItem(x).some(answered);
       return `<button class="item${x.wait ? " insp" : ""}" data-k="${esc(x.key)}">`
-        + `<b>${esc(x.jobKey)}-${esc(x.br)}</b><div class="w">${x.urgent && !x.wait ? '<span class="tag urgent">急ぎ</span>' : ""}${esc(x.what)}　${esc(x.qty||"")}</div>`
+        + `<b>${esc(x.jobKey)}-${esc(x.br)}</b>${ownTag(x.jobKey)}<div class="w">${x.urgent && !x.wait ? '<span class="tag urgent">急ぎ</span>' : ""}${esc(x.what)}　${esc(x.qty||"")}</div>`
         + (x.wait ? '<div class="by">完成：' + esc(x.done && x.done.name || "") + ' さん</div>'
                   : '<div class="s">' + (x.due ? '期限 ' + esc(ymdText(x.due)) + '　<span class="' + di.cls + '">' + esc(di.text) + '</span>' : "")
                     + (x.drawingPdf ? '　<span class="tag drw">図面</span>' : "") + (qa ? '<span class="tag ans">回答あり</span>' : "") + '</div>')
@@ -590,7 +610,7 @@ const firebaseConfig = {
     const live = items[jobKey], x = live || jobLast; if(!x) return;
     jobLast = x;
     const di = dueInfo(x.due);
-    $("jHead").innerHTML = `<div class="no">${esc(x.jobKey)}-${esc(x.br)}</div><div class="ti">${esc(titles[x.jobKey] || "")}${x.kind ? "【" + esc(x.kind) + "】" : ""}</div>`
+    $("jHead").innerHTML = `<div class="no">${esc(x.jobKey)}-${esc(x.br)}${ownTag(x.jobKey)}</div><div class="ti">${esc(titles[x.jobKey] || "")}${x.kind ? "【" + esc(x.kind) + "】" : ""}</div>`
       + `<div class="what">${x.urgent && !x.wait ? '<span class="tag urgent">急ぎ</span>' : ""}${esc(x.what)}　${esc(x.qty||"")}</div>`
       + (x.wait ? `<div class="due" style="color:var(--purple)">検品待ち（完成：${esc(x.done && x.done.name || "")} さん）</div>`
                 : (x.due ? `<div class="due">期限 ${esc(ymdText(x.due))}　<span class="${di.cls}">${esc(di.text)}</span></div>` : ""));
