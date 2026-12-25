@@ -316,7 +316,31 @@ details.more-f .two{margin-top:10px}
 .nipnotice .sub{font-weight:400; color:var(--sub); font-size:15px}
 .nipnotice ul{margin:6px 0 0; padding-left:1.4em; columns:2; font-size:16px}
 /* 現場担当（日報の注番の担当）：注番のすぐ横に、黒い字の札で出す（2026-12-25 オーナー） */
-.job .jh .owner{font-size:16px; color:var(--ink); font-weight:800; border:2px solid var(--ink); border-radius:999px; padding:1px 12px; background:var(--card); white-space:nowrap}
+.job .jh .owner, .jcard .owner{font-size:16px; color:var(--ink); font-weight:800; border:2px solid var(--ink); border-radius:999px; padding:1px 12px; background:var(--card); white-space:nowrap}
+/* ===== 注番カード（2026-12-25 オーナーが見本で決定） ===== */
+#list.jgrid{display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 600px), 1fr)); gap:14px; align-items:start}   /* せまい画面では1列 */
+#list.jgrid > .nothing{grid-column:1 / -1}
+.job.jcard{margin:0; overflow:visible; border-left-width:10px; border-radius:14px}   /* overflow を隠さない（見出しを止めるため） */
+.jcard.k-over{border-left-color:var(--red)} .jcard.k-soon{border-left-color:var(--amber)} .jcard.k-ok{border-left-color:#9ca3af}
+.jcard.open{grid-column:1 / -1}
+.jcard .jtop{display:flex; flex-direction:column; gap:8px; padding:12px 16px; cursor:pointer; background:var(--card); border-radius:12px}
+.jcard .jtop:hover{background:var(--blue-bg)}
+.jcard.open .jtop{position:sticky; top:var(--ohdr, 0px); z-index:3; border-radius:12px 12px 0 0; border-bottom:2px solid var(--line); box-shadow:0 6px 10px -6px rgba(0,0,0,.25)}
+.jcard .jhd{display:flex; align-items:flex-start; gap:12px}
+.jcard .jhl{flex:1; min-width:0; display:flex; flex-direction:column; gap:4px}
+.jcard .jl1{display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap}
+.jcard .jl1 .no{font-weight:800; font-size:21px; font-variant-numeric:tabular-nums}
+.jcard .jti{font-weight:900; font-size:25px; line-height:1.3; color:var(--ink); overflow-wrap:anywhere}   /* 工事件名を大きく（職人は件名で覚えている） */
+.jcard .acts{flex:0 0 auto; display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end} .jcard .acts .btn{padding:4px 12px; font-size:15px}
+.jcard .jsum{display:flex; align-items:center; gap:8px 18px; flex-wrap:wrap; font-size:16px; font-weight:700}
+.jcard .jsum > span{white-space:nowrap} .jcard .jsum .nx b{font-size:18px}
+.jcard .jsum .nx.over b, .jcard .jsum .sred{color:var(--red)} .jcard .jsum .nx.soon b, .jcard .jsum .samb{color:var(--amber)}
+.jcard .jbar{display:inline-block; width:90px; height:10px; border-radius:6px; background:var(--line); vertical-align:middle; margin-left:6px; overflow:hidden}
+.jcard .jbar i{display:block; height:100%; background:var(--green)}
+.jcard .jopen{margin-left:auto; font-weight:800; color:var(--blue)}
+.jcard .jrows[hidden]{display:none}
+.jcard .jrows .row:first-child{border-top:0}
+.jcard.open .jrows .row:last-child{border-radius:0 0 12px 12px}
 .chip.reqchip{color:var(--blue, #1a56c4); border-color:var(--blue, #1a56c4)}
 .chip.qrow{cursor:pointer; margin-right:6px; font-size:13px}
 
@@ -1495,6 +1519,35 @@ function initOffice(){
       + keys.map(k=>{ const f = plan.info[k]; return card(k, f.label, f.sub ? f.sub + "つの区分" : f.codes.join("・"), cnt[k]); }).join("");
     box.hidden = false;
   }
+  /* 注番カード：開いているカード（このパソコンで覚えておく） */
+  const OPENJOBS = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem("kojoOpenJobs") || "[]")); }catch(e){ return new Set(); } })();
+  function saveOpen(){ try{ localStorage.setItem("kojoOpenJobs", JSON.stringify([...OPENJOBS].slice(-200))); }catch(e){} }
+  function setOhdr(){ const h = document.querySelector("#office header"); if(h) document.documentElement.style.setProperty("--ohdr", h.offsetHeight + "px"); }
+  window.addEventListener("resize", setOhdr);
+  /* カードのまとめ：品の数・次の期限（いちばん近い品）・急ぎ・遅れ・3日以内・完了の数（取り消しはのぞく） */
+  function jobSummary(x){
+    const T0 = startOfDay(new Date());
+    const act = x.items.filter(i=>!i.done && !i.wait && !i.canceled);
+    const left = i=>diffDays(parseYmd(i.due), T0);
+    const over = act.filter(i=>left(i) <= 0).length, soon = act.filter(i=>left(i) > 0 && left(i) <= 3).length, urg = act.filter(i=>i.urgent).length;
+    const nx = act.slice().sort((a,b)=>parseYmd(a.due) - parseYmd(b.due))[0];
+    const all = Object.values(x.j.items || {}).filter(i=>!i.canceled), dn = all.filter(i=>i.done).length;
+    let html = `<span>品 <b>${x.items.length}</b>件</span>`;
+    if(nx){ const d = dueInfo(nx); html += `<span class="nx ${d.cls}">次の期限 <b>${esc(d.small.replace(/^期限 /, ""))}　${esc(d.big)}</b></span>`; }
+    if(urg) html += `<span class="sred">急ぎ ${urg}件</span>`;
+    if(over) html += `<span class="sred">遅れ・今日まで ${over}件</span>`;
+    if(soon) html += `<span class="samb">3日以内 ${soon}件</span>`;
+    if(all.length) html += `<span>完了 ${dn}/${all.length}<span class="jbar"><i style="width:${Math.round(dn / all.length * 100)}%"></i></span></span>`;
+    return { html, kc: over ? "k-over" : soon ? "k-soon" : "k-ok" };
+  }
+  function toggleJob(k){
+    const closing = OPENJOBS.has(k);
+    closing ? OPENJOBS.delete(k) : OPENJOBS.add(k); saveOpen(); render();
+    if(closing){   // 閉じたら、そのカードが見える所までもどす
+      const c = [...document.querySelectorAll("#list .jcard")].find(el=>el.dataset.jk === k), h = document.querySelector("#office header");
+      if(c){ const top = c.getBoundingClientRect().top - (h ? h.offsetHeight : 0) - 8; if(top < 0) window.scrollBy(0, top); }
+    }
+  }
   function render(){
     const base=Object.entries(DATA.jobs).map(([k,j])=>({k,j,items:Object.values(j.items).filter(it=>pass(it) && PEOPLE.match(person, j, it)).sort((a,b)=>a.br.localeCompare(b.br))}))
       .filter(x=>x.items.length);
@@ -1505,13 +1558,22 @@ function initOffice(){
     const key=x=>Math.min(...x.items.map(i=>(i.done||i.canceled)?9e15:parseYmd(i.due).getTime()));
     jobs.sort((a,b)=>key(a)-key(b) || a.j.no.localeCompare(b.j.no));
     const empty = {open:"未完了の製作指示はありません", done:"完了した製作指示はまだありません", canceled:"取り消した製作指示はありません", all:"製作指示はまだありません"}[filter];
-    $("list").innerHTML = jobs.length ? jobs.map(x=>`
-      <div class="job">
-        <div class="jh">
-          <span class="no">${esc(x.j.no)}</span>${(o=>o && o !== "その他" ? `<span class="owner" title="日報の注番の担当">現場担当 ${esc(o)}</span>` : "")(PEOPLE.owner(x.j.no))}<span class="title">${esc(x.j.title)}</span>
-          ${isOffice?`<span class="acts"><button class="btn" data-addto="${x.k}">＋ 品を足す</button><button class="btn" data-retitle="${x.k}">件名を直す</button></span>`:""}
+    /* 2026-12-25 注番カード（オーナー：見本で決定）。カードを押すと品の行が出る・もう一度押すと閉じる。
+       開いている間は、カードの見出しが事務所の帯のすぐ下に止まる（下に進んでも「とじる」が押せる） */
+    $("list").classList.add("jgrid");
+    setOhdr();
+    $("list").innerHTML = jobs.length ? jobs.map(x=>{ const open = OPENJOBS.has(x.k), sm = jobSummary(x); return `
+      <div class="job jcard ${sm.kc}${open?" open":""}" data-jk="${esc(x.k)}">
+        <div class="jtop" data-jtog="${esc(x.k)}" title="${open?"押すと閉じます":"押すと品の行が出ます"}">
+          <div class="jhd"><div class="jhl">
+            <div class="jl1"><span class="no">${esc(x.j.no)}</span>${(o=>o && o !== "その他" ? `<span class="owner" title="日報の注番の担当">現場担当 ${esc(o)}</span>` : "")(PEOPLE.owner(x.j.no))}</div>
+            <div class="jti">${esc(x.j.title)}</div></div>
+            ${isOffice?`<span class="acts"><button class="btn" data-addto="${x.k}">＋ 品を足す</button><button class="btn" data-retitle="${x.k}">件名を直す</button></span>`:""}
+          </div>
+          <div class="jsum">${sm.html}<span class="jopen">${open ? "▲ とじる" : "▼ 品を見る（" + x.items.length + "件）"}</span></div>
         </div>
-        ${x.items.map(it=>{ const d=dueInfo(it); return `
+        <div class="jrows"${open?"":" hidden"}>
+        ${open ? x.items.map(it=>{ const d=dueInfo(it); return `
         <div class="row${it.canceled?" canceled":""}${d.cls==="soon"?" r-soon":d.cls==="over"?" r-over":""}" data-open="${x.k}|${it.id}">
           <div class="rdue ${d.cls}"><b>${esc(d.big)}</b><small>${esc(d.small)}</small></div>
           <div class="rmain">
@@ -1519,8 +1581,9 @@ function initOffice(){
             <div class="s">【${esc(it.kind)}】${esc(it.canceled ? "理由："+it.canceled.reason : (it.inst||"").replace(/\n/g," "))}</div>
           </div>
           <div class="rchips">${it.req ? `<span class="chip reqchip">依頼 ${esc(it.req.name)}</span>` : ""}${drwRowChip(x.k, it)}${qRowChip(x.k, it.br)}${stateChip(it)}</div>${PHOTO.square(x.k, it.br, it)}
-        </div>`; }).join("")}
-      </div>`).join("")
+        </div>`; }).join("") : ""}
+        </div>
+      </div>`; }).join("")
       : `<div class="nothing">${cust ? "このお客さんの品はありません（お客さんのカードの「すべて」を押すと全部出ます）" : person ? "この人の品はありません（「人で絞る」を「すべての人」にすると全部出ます）" : empty+(filter==="open"&&isOffice?"。「＋ 新しい製作指示」から登録してください":"")}</div>`;
     /* 注番の候補：先に工場管理に登録ずみの注番、そのあと日報の注番（終わった工事はのぞく）。2026-12-24 */
     const mine = new Set(Object.values(DATA.jobs).map(j=>normNo(j.no)));
@@ -1554,7 +1617,9 @@ function initOffice(){
       }
       return;
     }
-    if(o){ const [k,id]=o.dataset.open.split("|"); openForm({jobKey:k, itemId:id}); }
+    if(o){ const [k,id]=o.dataset.open.split("|"); openForm({jobKey:k, itemId:id}); return; }
+    const jt=e.target.closest("[data-jtog]");
+    if(jt && !e.target.closest("button, a, input")){ toggleJob(jt.dataset.jtog); }
   });
   $("tabs").addEventListener("click", e=>{
     const b=e.target.closest("button"); if(!b) return;

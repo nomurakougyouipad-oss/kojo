@@ -67,6 +67,19 @@
   .jhead{background:#fff; border:2px solid var(--line); border-radius:14px; padding:14px 16px}
   .jhead .no{font-size:24px; font-weight:900} .jhead .ti{color:var(--sub); font-size:15px; margin-top:2px}
   /* 現場担当（日報の注番の担当）の札（2026-12-25） */
+  /* 注番カード（2026-12-25） */
+  .jc{background:#fff; border:2px solid var(--line); border-left-width:8px; border-radius:14px}
+  .jc.k-over{border-left-color:var(--red)} .jc.k-soon{border-left-color:var(--amber)} .jc.k-ok{border-left-color:#9ca3af}
+  .jc .top{display:flex; flex-direction:column; gap:6px; padding:12px 14px; width:100%; text-align:left; background:#fff; border:0; border-radius:12px; font:inherit; color:inherit; cursor:pointer}
+  .jc.open .top{position:sticky; top:var(--hdr, 0px); z-index:3; border-radius:12px 12px 0 0; box-shadow:0 6px 10px -6px rgba(0,0,0,.3)}
+  .jc .l1{display:flex; align-items:center; gap:8px; flex-wrap:wrap} .jc .l1 b{font-size:20px; font-weight:900; color:#1f2937}
+  .jc .l1 .own{margin-left:0}
+  .jc .ti{color:var(--ink); font-size:22px; font-weight:900; line-height:1.3}   /* 工事件名を大きく（職人は件名で覚えている） */
+  .jc .sum{display:flex; flex-wrap:wrap; gap:4px 12px; font-size:15px; font-weight:700}
+  .jc .sum .over{color:var(--red)} .jc .sum .soon{color:var(--amber)}
+  .jc .tg{margin-top:2px; font-size:16px; font-weight:800; color:var(--blue)}
+  .jc .its{display:flex; flex-direction:column; gap:8px; padding:10px 10px 12px; border-top:2px solid var(--line); background:var(--bg); border-radius:0 0 12px 12px}
+  .item.r-soon{background:#fef3c7} .item.r-over{background:#fee2e2}
   .own{display:inline-block; margin-left:8px; padding:0 9px; border:2px solid var(--ink); border-radius:999px; background:#fff; color:var(--ink); font-size:14px; font-weight:800; vertical-align:3px; white-space:nowrap}
   .jhead .own{font-size:15px; vertical-align:4px}
   .jhead .what{font-size:21px; font-weight:800; margin-top:6px}
@@ -520,7 +533,7 @@ const firebaseConfig = {
     db.collection("jobs").doc(k).get().then(s=>{ titles[k] = s.exists ? String(s.data().title || "") : ""; }, ()=>{ titles[k] = ""; })
       .then(()=>{ titleLoading.delete(k);
         if(!$("sJob").hidden && jobKey && jobKey.split("~")[0] === k) renderJob();
-        if(!$("sList").hidden && $("search").value.trim()) renderList(); });
+        if(!$("sList").hidden && (mode === "work" || $("search").value.trim())) renderList(); });   // 注番カードの件名も出す
   }
   const answered = q => q.state === "answered";
   function renderCounts(){
@@ -560,15 +573,52 @@ const firebaseConfig = {
     const arr = Object.values(items).filter(x=> mode === "insp" ? (x.wait && !inspLocal.has(x.key)) : (!x.wait && !doneLocal.has(x.key)))
       .filter(x=>!q || norm(x.jobKey + "-" + x.br + " " + x.what + " " + (titles[x.jobKey]||"") + " " + ownerOf(x.jobKey)).includes(q))
       .sort((a,b)=>String(a.due||"9").localeCompare(String(b.due||"9")) || String(a.jobKey).localeCompare(String(b.jobKey)) || String(a.br).localeCompare(String(b.br)));
-    $("items").innerHTML = arr.length ? pageOf(arr, x=>{
-      const di = dueInfo(x.due), qa = qOfItem(x).some(answered);
-      return `<button class="item${x.wait ? " insp" : ""}" data-k="${esc(x.key)}">`
-        + `<b>${esc(x.jobKey)}-${esc(x.br)}</b>${ownTag(x.jobKey)}<div class="w">${x.urgent && !x.wait ? '<span class="tag urgent">急ぎ</span>' : ""}${esc(x.what)}　${esc(x.qty||"")}</div>`
-        + (x.wait ? '<div class="by">完成：' + esc(x.done && x.done.name || "") + ' さん</div>'
-                  : '<div class="s">' + (x.due ? '期限 ' + esc(ymdText(x.due)) + '　<span class="' + di.cls + '">' + esc(di.text) + '</span>' : "")
-                    + (x.drawingPdf ? '　<span class="tag drw">図面</span>' : "") + (qa ? '<span class="tag ans">回答あり</span>' : "") + '</div>')
-        + `</button>`; })
+    if(mode === "work" && arr.length) return renderWorkCards(arr, q);
+    $("items").innerHTML = arr.length ? pageOf(arr, x=>itemBtn(x, true))
       : '<div class="empty">' + (q ? "見つかりません" : mode === "insp" ? "今、検品待ちの品はありません" : "今、作る品はありません") + '</div>';
+  }
+  /* 品のボタン（一覧・注番カードの中で共通）。withOwn：注番の横に現場担当の札を出すか */
+  function itemBtn(x, withOwn){
+    const di = dueInfo(x.due), qa = qOfItem(x).some(answered), rc = !x.wait && x.due ? (di.cls === "soon" ? " r-soon" : di.cls === "over" ? " r-over" : "") : "";
+    return `<button class="item${x.wait ? " insp" : ""}${rc}" data-k="${esc(x.key)}">`
+      + `<b>${esc(x.jobKey)}-${esc(x.br)}</b>${withOwn ? ownTag(x.jobKey) : ""}<div class="w">${x.urgent && !x.wait ? '<span class="tag urgent">急ぎ</span>' : ""}${esc(x.what)}　${esc(x.qty||"")}</div>`
+      + (x.wait ? '<div class="by">完成：' + esc(x.done && x.done.name || "") + ' さん</div>'
+                : '<div class="s">' + (x.due ? '期限 ' + esc(ymdText(x.due)) + '　<span class="' + di.cls + '">' + esc(di.text) + '</span>' : "")
+                  + (x.drawingPdf ? '　<span class="tag drw">図面</span>' : "") + (qa ? '<span class="tag ans">回答あり</span>' : "") + '</div>')
+      + `</button>`;
+  }
+  /* 仕事の一覧は注番カード（2026-12-25 オーナーが見本で決定）。カードを押すと品が出る・もう一度押すと閉じる。
+     開いている間は、カードの見出しが上の帯のすぐ下に止まる。さがしている時は、見つかった品のカードを開いて出す */
+  const OPENP = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem("kojoOpenJobsPhone") || "[]")); }catch(e){ return new Set(); } })();
+  function saveOpenP(){ try{ localStorage.setItem("kojoOpenJobsPhone", JSON.stringify([...OPENP].slice(-200))); }catch(e){} }
+  function setHdr(){ const h = document.querySelector("header"); if(h) document.documentElement.style.setProperty("--hdr", h.offsetHeight + "px"); }
+  window.addEventListener("resize", setHdr);
+  function renderWorkCards(arr, q){
+    setHdr();
+    const groups = [], by = {};
+    arr.forEach(x=>{ if(!by[x.jobKey]){ by[x.jobKey] = []; groups.push(x.jobKey); } by[x.jobKey].push(x); });   // 期限の近い品がある注番から
+    $("items").innerHTML = groups.map(k=>{
+      const its = by[k], open = !!q || OPENP.has(k), dis = its.map(x=>x.due ? dueInfo(x.due) : null);
+      const over = dis.filter(d=>d && d.cls === "over").length, soon = dis.filter(d=>d && d.cls === "soon").length;
+      const nx = its.find(x=>x.due), nd = nx ? dueInfo(nx.due) : null;
+      const kc = over ? "k-over" : soon ? "k-soon" : "k-ok";
+      return `<div class="jc ${kc}${open ? " open" : ""}" data-jk="${esc(k)}"><button class="top" data-jc="${esc(k)}">`
+        + `<div class="l1"><b>${esc(k)}</b>${ownTag(k)}</div>`
+        + `<div class="ti">${esc(titles[k] || "")}</div>`
+        + `<div class="sum"><span>品 ${its.length}件</span>${nd ? `<span class="${nd.cls}">次の期限 ${esc(ymdText(nx.due))} ${esc(nd.text)}</span>` : ""}`
+        + `${over ? `<span class="over">遅れ ${over}件</span>` : ""}${soon ? `<span class="soon">3日以内 ${soon}件</span>` : ""}</div>`
+        + `<div class="tg">${open ? "▲ とじる" : "▼ 品を見る（" + its.length + "件）"}</div></button>`
+        + `<div class="its"${open ? "" : " hidden"}>${open ? its.map(x=>itemBtn(x, false)).join("") : ""}</div></div>`;
+    }).join("");
+  }
+  function toggleCard(k){
+    if($("search").value.trim()) return;   // さがしている時は、見つかった品をぜんぶ出したままにする
+    const closing = OPENP.has(k);
+    closing ? OPENP.delete(k) : OPENP.add(k); saveOpenP(); renderList();
+    if(closing){   // 閉じたら、そのカードが見える所までもどす
+      const c = [...document.querySelectorAll("#items .jc")].find(el=>el.dataset.jk === k), h = document.querySelector("header");
+      if(c){ const top = c.getBoundingClientRect().top - (h ? h.offsetHeight : 0) - 8; if(top < 0) window.scrollBy(0, top); }
+    }
   }
   function renderQList(){
     const arr = Object.values(qs).sort((a,b)=>toMs(b.at) - toMs(a.at));
@@ -595,6 +645,7 @@ const firebaseConfig = {
   $("items").addEventListener("click", e=>{
     const rb = e.target.closest("[data-r]"); if(rb){ openReq(rb.dataset.r); return; }
     if(e.target.closest("[data-more]")){ shown += PAGE; renderList(); return; }
+    const jc = e.target.closest("[data-jc]"); if(jc){ toggleCard(jc.dataset.jc); return; }
     const qb = e.target.closest("[data-q]"); if(qb){ openQ(qb.dataset.q); return; }
     const b = e.target.closest("[data-k]"); if(!b) return;
     mode === "insp" ? openInsp(b.dataset.k) : openJob(b.dataset.k);
@@ -1410,7 +1461,7 @@ const firebaseConfig = {
      公開している m.html の版（APP_VER）を確かめる。新しい版があれば、読み込み直して入れかえる（登録はそのまま。QR はいらない）。
      書きかけ・送りかけの画面（写真・質問・依頼・検品）では入れかえず、一覧にもどった時に入れかえる。登録の途中（QR を読んだ直後）はしない。
      ※ m.html を公開する時は、APP_VER を必ず新しくする */
-  const APP_VER = "2026-12-25b";
+  const APP_VER = "2026-12-25c";
   let verBusy = false, verAt = 0, verNew = "";
   function safeToReload(){ return !rid && (!$("sLoad").hidden || !$("sList").hidden || !$("sMsg").hidden); }
   function reloadNew(v){
