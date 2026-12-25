@@ -428,6 +428,8 @@ dialog{margin:auto}
   border:2px solid #0f6b63; border-radius:10px; background:var(--card); color:#0f6b63; font-size:13px; font-weight:800; line-height:1.1; cursor:pointer}
 .row .phsq:hover{background:#dff3f1}
 .row .phsq.ph-none{visibility:hidden}
+.row .phsq.ph-empty{border-style:dashed; border-color:#9ca3af; color:#6b7280}   /* 写真がまだない品（事務所の人だけに出る） */
+.row .phsq.ph-empty:hover{background:#f3f4f6}
 :root[data-theme="dark"] .row .phsq{border-color:#7fe0d4; color:#7fe0d4}
 :root[data-theme="dark"] .row .phsq:hover{background:#103330}
 @media (max-width:900px){
@@ -2184,7 +2186,10 @@ const PHOTO = (()=>{
     const r = recentOf(no, br);
     const qn = (typeof QA !== "undefined") ? QA.list().filter(q=>q.jobKey===no && q.br===br).reduce((s,q)=>s + (q.photos || []).length, 0) : 0;
     const pn = r.progress || 0, dn = r.done || 0, on = r.office || 0;
-    if(!pn && !dn && !on && !qn) return '<span class="phsq ph-none" aria-hidden="true"></span>';
+    /* 写真がまだない品：事務所の人には、うすい色のボタンを出す（パソコンから写真を送れるように。2026-12-25）。ほかの人には見えない場所だけ */
+    if(!pn && !dn && !on && !qn) return canHide()
+      ? `<button class="phsq ph-empty" data-phitem="${esc(no)}|${esc(br)}" data-phtab="office" title="写真はまだありません。押すと、パソコンから写真を送れます">${CAM}<span>写真</span></button>`
+      : '<span class="phsq ph-none" aria-hidden="true"></span>';
     const tab = (it && (it.done || it.wait) && dn) ? "done" : pn ? "progress" : dn ? "done" : on ? "office" : "question";
     return `<button class="phsq" data-phitem="${esc(no)}|${esc(br)}" data-phtab="${tab}" title="この品の写真（途中・完成・事務所から・質問）">${CAM}<span>写真</span></button>`;
   }
