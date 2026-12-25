@@ -17,6 +17,7 @@
   --red:#ff5a5a; --red-bg:#4a1414; --amber:#ffc04d; --amber-bg:#4a3608;
   --green:#4fd98a; --green-bg:#0f3a22; --blue:#7fb0ff; --blue-bg:#16294a;
   --gray:#aab2bc; --gray-bg:#2a3038; --head:#000000; --head-ink:#ffffff;
+  color-scheme:dark;   /* 暗い画面では、入力欄・日付の選び方・スクロールの帯なども暗い色にする（2026-12-25） */
 }
 *{box-sizing:border-box;margin:0;padding:0}
 body{
@@ -25,6 +26,9 @@ body{
   line-height:1.4;
 }
 button,input,select,textarea{font:inherit; color:inherit}
+/* 入力欄の地の色は、いつも画面の色に合わせる（暗い画面で白い地に白い字になり、字が見えなかったため。2026-12-25）。
+   ほかに地の色を決めている欄は、そちらが優先 */
+input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]), select, textarea{background-color:var(--card)}
 [hidden]{display:none !important}
 
 /* ================== はじめの画面（どちらを開くか） ================== */
