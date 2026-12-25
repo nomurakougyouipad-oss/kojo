@@ -425,13 +425,15 @@ dialog{margin:auto}
 .row .rchips{flex:0 1 auto; max-width:48%; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:6px 8px}
 /* 行の一番右の正方形の「写真」ボタン（カメラの絵＋文字） */
 .row .phsq{flex:0 0 auto; width:58px; height:58px; padding:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px;
-  border:2px solid #0f6b63; border-radius:10px; background:var(--card); color:#0f6b63; font-size:13px; font-weight:800; line-height:1.1; cursor:pointer}
-.row .phsq:hover{background:#dff3f1}
+  border:2px solid #0f6b63; border-radius:10px; background:#0f6b63; color:#fff; font-size:13px; font-weight:800; line-height:1.1; cursor:pointer}
+/* 写真がある品は、ぬりつぶした緑（白い地に緑の線だと、白いボタンに見えるため。2026-12-25 オーナー） */
+.row .phsq:hover{background:#0b5049}
 .row .phsq.ph-none{visibility:hidden}
-.row .phsq.ph-empty{border-style:dashed; border-color:#9ca3af; color:#6b7280}   /* 写真がまだない品（事務所の人だけに出る） */
+.row .phsq.ph-empty{border-style:dashed; border-color:#9ca3af; background:var(--card); color:#6b7280}   /* 写真がまだない品（事務所の人だけに出る）：白い地・灰色の点線 */
 .row .phsq.ph-empty:hover{background:#f3f4f6}
-:root[data-theme="dark"] .row .phsq{border-color:#7fe0d4; color:#7fe0d4}
-:root[data-theme="dark"] .row .phsq:hover{background:#103330}
+:root[data-theme="dark"] .row .phsq{border-color:#7fe0d4; background:#0f6b63; color:#fff}
+:root[data-theme="dark"] .row .phsq:hover{background:#0b5049}
+:root[data-theme="dark"] .row .phsq.ph-empty{border-color:#6b7280; background:transparent; color:#9ca3af}
 @media (max-width:900px){
   .row{flex-wrap:wrap; row-gap:6px}
   .row .rmain{flex:1 1 0}   /* 品名の欄が長くても、写真のボタンを次の行へ押し出さない */
