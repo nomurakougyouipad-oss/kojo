@@ -140,6 +140,11 @@ body.office{font-size:18px}
 .row{display:flex; align-items:center; gap:14px; padding:10px 14px; border-top:1px solid var(--line); cursor:pointer}
 .row:first-of-type{border-top:0}
 .row:hover{background:var(--blue-bg)}
+/* 期限が近い・過ぎた品は、行の地（うしろの色）も変える（2026-12-25 オーナー）：残り3日以内＝うすい黄色、今日まで・遅れ＝うすい赤 */
+.row.r-soon{background:#fef3c7} .row.r-soon:hover{background:#fde68a}
+.row.r-over{background:#fee2e2} .row.r-over:hover{background:#fecaca}
+:root[data-theme="dark"] .row.r-soon{background:#3a2f0a} :root[data-theme="dark"] .row.r-soon:hover{background:#4a3c0d}
+:root[data-theme="dark"] .row.r-over{background:#3f1515} :root[data-theme="dark"] .row.r-over:hover{background:#521b1b}
 .row .rdue{width:7.5em; flex:0 0 auto; text-align:center}
 .row .rdue b{display:block; font-size:20px}
 .row .rdue small{color:var(--sub)}
@@ -1507,7 +1512,7 @@ function initOffice(){
           ${isOffice?`<span class="acts"><button class="btn" data-addto="${x.k}">＋ 品を足す</button><button class="btn" data-retitle="${x.k}">件名を直す</button></span>`:""}
         </div>
         ${x.items.map(it=>{ const d=dueInfo(it); return `
-        <div class="row${it.canceled?" canceled":""}" data-open="${x.k}|${it.id}">
+        <div class="row${it.canceled?" canceled":""}${d.cls==="soon"?" r-soon":d.cls==="over"?" r-over":""}" data-open="${x.k}|${it.id}">
           <div class="rdue ${d.cls}"><b>${esc(d.big)}</b><small>${esc(d.small)}</small></div>
           <div class="rmain">
             <div class="w">${it.urgent&&!it.done&&!it.wait&&!it.canceled?'<span class="tag-urgent">急ぎ</span> ':''}${esc(x.j.no)}-${esc(it.br)}　${esc(it.what)}　${esc(it.qty)}</div>
