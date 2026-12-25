@@ -537,6 +537,7 @@ const firebaseConfig = {
     if(m) mode = m;
     loadOwners();
     show("sList"); renderList();
+    if(verNew) checkUpdate();   // 新しい画面があれば、一覧にもどった時に入れかえる
   }
   /* 「もっと見る」：はじめは PAGE 件だけ出す（画面をごちゃつかせない・重くしない） */
   function pageOf(arr, html){
@@ -1403,7 +1404,37 @@ const firebaseConfig = {
   window.__pdf = PDF;
 
   function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+  /* ---------------- 新しい画面への入れかえ（2026-12-25 オーナー「なかなか更新しない」） ----------------
+     ホーム画面のアプリは、閉じきらないと古い画面のまま残ることがある。そこで、開いた時と、アプリを前に出した時に、
+     公開している m.html の版（APP_VER）を確かめる。新しい版があれば、読み込み直して入れかえる（登録はそのまま。QR はいらない）。
+     書きかけ・送りかけの画面（写真・質問・依頼・検品）では入れかえず、一覧にもどった時に入れかえる。登録の途中（QR を読んだ直後）はしない。
+     ※ m.html を公開する時は、APP_VER を必ず新しくする */
+  const APP_VER = "2026-12-25b";
+  let verBusy = false, verAt = 0, verNew = "";
+  function safeToReload(){ return !rid && (!$("sLoad").hidden || !$("sList").hidden || !$("sMsg").hidden); }
+  function reloadNew(v){
+    let tried = ""; try{ tried = sessionStorage.getItem("kojoVerTried") || ""; }catch(e){}
+    if(tried === v) return;                 // 同じ版で2回は読み込み直さない（入れかわらない時に、くり返さないように）
+    try{ sessionStorage.setItem("kojoVerTried", v); }catch(e){}
+    location.replace(location.pathname + "?u=" + Date.now());   // 毎回ちがうアドレスにして、覚えている古い画面を使わせない
+  }
+  async function checkUpdate(){
+    if(rid) return;
+    if(verNew){ if(safeToReload()) reloadNew(verNew); return; }
+    if(verBusy || Date.now() - verAt < 60e3 || !navigator.onLine) return;
+    verBusy = true; verAt = Date.now();
+    try{
+      const r = await fetch(location.pathname + "?ver=" + Date.now(), { cache:"no-store" });
+      const m = r.ok ? (await r.text()).match(/const APP_VER = "([^"]+)"/) : null;
+      if(m && m[1] !== APP_VER){ verNew = m[1]; if(safeToReload()) reloadNew(verNew); }
+    }catch(e){ /* 確かめられない時は、そのまま使う */ }
+    finally{ verBusy = false; }
+  }
+  window.__checkUpdate = checkUpdate;
+  document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState === "visible") checkUpdate(); });
   start();
+  checkUpdate();
 })();
 </script>
 </body>
